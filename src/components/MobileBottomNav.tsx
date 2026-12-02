@@ -17,7 +17,6 @@ import {
   X,
   Mic,
   Settings,
-  BadgePercent,
   TrendingUp,
   Coins,
   Compass,
@@ -214,16 +213,6 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                   <Settings className="w-4.5 h-4.5" />
                 </div>
                 <span>Ajustes</span>
-              </button>
-
-              <button
-                onClick={() => handleMoreItemClick('subscriptions')}
-                className="p-3 rounded-2xl border bg-amber-50 border-amber-200 text-amber-900 flex flex-col items-center gap-1.5 transition-all cursor-pointer"
-              >
-                <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
-                  <BadgePercent className="w-4.5 h-4.5" />
-                </div>
-                <span>Plan PRO</span>
               </button>
 
               {onRestartTour && (

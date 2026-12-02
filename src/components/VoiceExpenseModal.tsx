@@ -22,7 +22,7 @@ import {
   HelpCircle,
   AlertCircle
 } from 'lucide-react';
-import { Budgets, CategoryMap, CoupleProfile, Transaction, Goal, GoalContribution, TransactionConfidence } from '../types';
+import { Budgets, CategoryMap, CoupleProfile, ExpenseMode, Transaction, Goal, GoalContribution, TransactionConfidence } from '../types';
 import { formatCurrency } from '../utils/formatters';
 import { parseVoiceExpenseLocally, parseSpanishNumberWords, ParsedVoiceExpense } from '../utils/voiceExpenseParser';
 import { getLearnedPreferences, recordLearnedPreference } from '../utils/learnedPreferences';
@@ -36,6 +36,7 @@ interface VoiceExpenseModalProps {
   transactions: Transaction[];
   budgets: Budgets;
   goals?: Goal[];
+  activeMode?: ExpenseMode;
   onAddGoal?: (goalData: Omit<Goal, 'id' | 'createdAt'>) => Goal;
   onAddGoalContribution?: (goalId: string, contribution: Omit<GoalContribution, 'id'>) => void;
   onShowToast: (msg: string, type: 'success' | 'error' | 'info') => void;
@@ -60,10 +61,12 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
   categoryMap,
   profile,
   goals = [],
+  activeMode = 'all',
   onAddGoal,
   onAddGoalContribution,
   onShowToast,
 }) => {
+  const defaultScope: 'individual' | 'pareja' = activeMode === 'pareja' ? 'pareja' : 'individual';
   const [isListening, setIsListening] = useState(false);
   const [transcript, setTranscript] = useState<string>('');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -86,7 +89,7 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
   const [editMonto, setEditMonto] = useState<number>(0);
   const [editCategoria, setEditCategoria] = useState('');
   const [editSubcategoria, setEditSubcategoria] = useState('');
-  const [editTipoGasto, setEditTipoGasto] = useState<'individual' | 'pareja'>('individual');
+  const [editTipoGasto, setEditTipoGasto] = useState<'individual' | 'pareja'>(defaultScope);
   const [editMetodoPago, setEditMetodoPago] = useState('Débito');
   const [editTarjetaNombre, setEditTarjetaNombre] = useState('Visa');
   const [selectedGoalId, setSelectedGoalId] = useState<string>('');
@@ -164,13 +167,26 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
     // 1. Instant local parser using user's learned preferences and existing goals
     const learnedPrefs = getLearnedPreferences();
     const existingGoalsPayload = goals.map(g => ({ id: g.id, nombre: g.nombre }));
-    const localResult = parseVoiceExpenseLocally(
+    const rawLocalResult = parseVoiceExpenseLocally(
       text,
       categoryMap,
       profile.currentUser,
       learnedPrefs,
       existingGoalsPayload
     );
+    const spokenLower = text.toLowerCase();
+    const explicitIndividual = /\b(personal|individual|solo m[ií]o|m[ií]o|propio)\b/i.test(spokenLower);
+    const explicitPareja = /\b(pareja|compartido|compartida|compramos|gastamos|pagamos|entre los dos|a medias|mitad y mitad)\b/i.test(spokenLower);
+    const effectiveScope: 'individual' | 'pareja' = explicitIndividual
+      ? 'individual'
+      : explicitPareja
+      ? 'pareja'
+      : defaultScope;
+    const localResult: ParsedVoiceExpense = {
+      ...rawLocalResult,
+      tipoGasto: effectiveScope,
+      division: effectiveScope === 'pareja' ? '50_50' : undefined,
+    };
     setParsedExpense(localResult);
 
     // 2. Query server-side Gemini API for deep semantic recognition or audio processing
@@ -308,8 +324,12 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
             monto: finalMonto,
             categoria: cat,
             subcategoria: sub,
-            tipoGasto: geminiData.tipoGasto === 'pareja' ? 'pareja' : 'individual',
-            division: geminiData.tipoGasto === 'pareja' ? '50_50' : undefined,
+            tipoGasto: explicitIndividual
+              ? 'individual'
+              : explicitPareja || geminiData.tipoGasto === 'pareja'
+              ? 'pareja'
+              : defaultScope,
+            division: (explicitPareja || (!explicitIndividual && (geminiData.tipoGasto === 'pareja' || defaultScope === 'pareja'))) ? '50_50' : undefined,
             metodoPago: geminiData.metodoPago || localResult.metodoPago || 'Débito',
             tarjetaNombre: geminiData.tarjetaNombre || localResult.tarjetaNombre,
             tipoOperacion: opType,

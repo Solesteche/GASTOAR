@@ -19,7 +19,6 @@ import {
   LogOut,
   Target,
   ShieldCheck,
-  BadgePercent,
   Download,
   AlertCircle,
   Bell,
@@ -116,7 +115,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'categories', label: 'Categorías y Subcategorías', icon: FolderPlus, badge: null },
     { id: 'ai', label: 'Gasto por Voz', icon: Mic, badge: 'IA', isModal: true },
     { id: 'settings', label: 'Configuración', icon: Settings, badge: null },
-    { id: 'subscriptions', label: 'Suscripción PRO', icon: BadgePercent, badge: 'PRO' },
   ];
 
   const adminItem = isAdmin 

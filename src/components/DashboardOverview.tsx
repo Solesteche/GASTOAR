@@ -11,6 +11,8 @@ import {
   Pencil,
   CheckCircle2,
   AlertTriangle,
+  AlertCircle,
+  Plus,
   CreditCard,
   Target,
   Users,
@@ -40,7 +42,8 @@ import {
   Goal,
   Transaction,
   UserAccount,
-  Vencimiento
+  Vencimiento,
+  WalletAccount
 } from '../types';
 import { auth } from '../lib/firebase';
 import { computeDailyFinancialScore, getTodayDateString } from '../utils/scoreEngine';
@@ -60,6 +63,7 @@ interface DashboardOverviewProps {
   categoryMap: CategoryMap;
   budgets: Budgets;
   goals?: Goal[];
+  wallets?: WalletAccount[];
   isDemoMode?: boolean;
   activeMode?: ExpenseMode;
   onModeChange?: (mode: ExpenseMode) => void;
@@ -142,6 +146,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   categoryMap,
   budgets,
   goals = [],
+  wallets = [],
   isDemoMode = false,
   activeMode = 'all',
   onModeChange,
@@ -330,13 +335,22 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     return isDemoMode ? 770000 : 0;
   }, [budgets, totalIncome, activeMode, isDemoMode]);
 
-  // Balance disponible
+  // Saldo inicial configurado en cuentas / billeteras (en moneda principal ARS)
+  const walletsInitialBalance = useMemo(() => {
+    return (wallets || [])
+      .filter(w => w.moneda !== 'USD')
+      .reduce((acc, w) => acc + (Number(w.saldoInicial) || 0), 0);
+  }, [wallets]);
+
+  const hasMoneySource = totalIncome > 0 || walletsInitialBalance > 0;
+
+  // Balance disponible real = Saldo inicial de cuentas + Ingresos - Gastos
   const availableBalance = useMemo(() => {
-    if (totalIncome > 0) {
-      return totalIncome - totalExpenses;
+    if (isDemoMode && !hasMoneySource) {
+      return Math.max(0, generalBudget - totalExpenses);
     }
-    return Math.max(0, generalBudget - totalExpenses);
-  }, [totalIncome, totalExpenses, generalBudget]);
+    return Number((walletsInitialBalance + totalIncome - totalExpenses).toFixed(2));
+  }, [walletsInitialBalance, totalIncome, totalExpenses, generalBudget, isDemoMode, hasMoneySource]);
 
   // Proyección de Flujo de Caja (15 o 30 días)
   const [cashFlowDays, setCashFlowDays] = useState<15 | 30>(30);
@@ -566,14 +580,28 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     return [];
   }, [monthExpensesList, categoryColors, isDemoMode]);
 
-  // Últimos movimientos (con fallback solo para modo demo)
+  // Últimos movimientos (incluye ingresos y gastos, filtrados según modo activo)
   const recentMovements = useMemo(() => {
-    const list = (transactions || [])
-      .filter(t => t.tipoTransaccion !== 'ingreso')
+    const modeFiltered = (transactions || []).filter(t => {
+      if (!t) return false;
+      if (activeMode === 'individual') {
+        const isCurrent = !t.pagadoPor || !profile?.currentUser || t.pagadoPor === profile?.currentUser;
+        if (!isCurrent) return false;
+        if (t.tipo !== 'individual' && t.tipoTransaccion !== 'ingreso') return false;
+      } else if (activeMode === 'pareja') {
+        if (t.tipo !== 'pareja' && t.tipoTransaccion !== 'ingreso') return false;
+      }
+      return true;
+    });
+
+    const list = modeFiltered
       .slice(0, 4)
       .map(t => {
+        const isIncome = t.tipoTransaccion === 'ingreso';
         const catLower = (t.categoria || '').toLowerCase();
-        const fallbackEmoji = catLower.includes('aliment') || catLower.includes('super')
+        const fallbackEmoji = isIncome
+          ? '💵'
+          : catLower.includes('aliment') || catLower.includes('super')
           ? '🛒'
           : catLower.includes('cafe') || catLower.includes('gastro') || catLower.includes('restau')
           ? '☕'
@@ -601,12 +629,13 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           : (t.subcategoria && t.subcategoria !== 'General' ? t.subcategoria : '') ||
             t.categoria ||
             (!isVoicePrefix(rawDesc) ? rawDesc : '') ||
-            'Gasto';
+            (isIncome ? 'Ingreso' : 'Gasto');
 
         return {
           id: t.id,
+          isIncome,
           title,
-          subtitle: `${t.fecha || 'Hoy'} · ${t.categoria || 'Varios'}`,
+          subtitle: `${t.fecha || 'Hoy'} · ${t.categoria || (isIncome ? 'Ingresos' : 'Varios')}`,
           amount: t.monto || 0,
           emoji: t.emoji || fallbackEmoji
         };
@@ -618,14 +647,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
     if (isDemoMode) {
       return [
-        { id: 'm1', title: 'División por mov. "gasté 117,000 en coto"', subtitle: '2026_09_18 · Alimentación & Bebidas', amount: 117000, emoji: '🛒' },
-        { id: 'm2', title: 'Alimentación & Bebidas', subtitle: '2026_09_06 · Alimentación & Bebidas', amount: 20000, emoji: '🍔' },
-        { id: 'm3', title: 'Farmacia & Salud', subtitle: '2026_09_02 · Salud', amount: 12300, emoji: '💊' },
+        { id: 'm1', isIncome: false, title: 'División por mov. "gasté 117,000 en coto"', subtitle: '2026_09_18 · Alimentación & Bebidas', amount: 117000, emoji: '🛒' },
+        { id: 'm2', isIncome: false, title: 'Alimentación & Bebidas', subtitle: '2026_09_06 · Alimentación & Bebidas', amount: 20000, emoji: '🍔' },
+        { id: 'm3', isIncome: false, title: 'Farmacia & Salud', subtitle: '2026_09_02 · Salud', amount: 12300, emoji: '💊' },
       ];
     }
 
     return [];
-  }, [transactions, isDemoMode]);
+  }, [transactions, activeMode, profile?.currentUser, isDemoMode]);
 
   // Math para el Ring del Hero Card (Diámetro ~110px)
   const ringRadius = 42;
@@ -706,8 +735,12 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               <p className="text-[11px] sm:text-xs font-semibold text-purple-100 tracking-wide uppercase">Saldo disponible</p>
 
               <div className="flex items-center gap-2 sm:gap-2.5 mt-0.5 sm:mt-1 flex-wrap sm:flex-nowrap">
-                <h2 className="text-2xl xs:text-3xl sm:text-3xl lg:text-4xl font-black font-outfit tracking-tight leading-none text-white break-words">
-                  {isBalanceHidden ? "$ ••••••" : `$ ${availableBalance.toLocaleString('es-AR')}`}
+                <h2 className={`text-2xl xs:text-3xl sm:text-3xl lg:text-4xl font-black font-outfit tracking-tight leading-none break-words ${
+                  availableBalance < 0 ? 'text-amber-200' : 'text-white'
+                }`}>
+                  {isBalanceHidden
+                    ? '$ ••••••'
+                    : `${availableBalance < 0 ? '- ' : ''}$ ${Math.abs(availableBalance).toLocaleString('es-AR', { maximumFractionDigits: 2 })}`}
                 </h2>
                 <button
                   type="button"
@@ -717,6 +750,30 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 >
                   {isBalanceHidden ? <EyeOff className="w-4 h-4 sm:w-4.5 sm:h-4.5" /> : <Eye className="w-4 h-4 sm:w-4.5 sm:h-4.5" />}
                 </button>
+              </div>
+
+              {/* Resumen en vivo de movimientos que forman el saldo */}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-[10px] sm:text-[11px] font-semibold text-purple-100/95">
+                {walletsInitialBalance > 0 && (
+                  <span>
+                    Cuentas:{' '}
+                    <strong className="text-white">
+                      {isBalanceHidden ? '$ •••' : `$ ${walletsInitialBalance.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`}
+                    </strong>
+                  </span>
+                )}
+                <span>
+                  Ingresos:{' '}
+                  <strong className="text-emerald-300">
+                    {isBalanceHidden ? '$ •••' : `+$ ${totalIncome.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`}
+                  </strong>
+                </span>
+                <span>
+                  Gastos:{' '}
+                  <strong className="text-orange-200">
+                    {isBalanceHidden ? '$ •••' : `-$ ${totalExpenses.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`}
+                  </strong>
+                </span>
               </div>
             </div>
 
@@ -764,25 +821,99 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               />
             </div>
 
-            <div className="flex items-center gap-1.5 text-xs text-purple-100 font-medium flex-wrap">
-              <span>Presupuesto mensual:</span>
-              <span className="font-bold text-white">
-                {isBalanceHidden ? '$ ••••••' : `$ ${generalBudget.toLocaleString('es-AR')}`}
-              </span>
-              {onOpenBudgetModal && (
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 text-xs text-purple-100 font-medium flex-wrap">
+                <span>Presupuesto mensual:</span>
+                <span className="font-bold text-white">
+                  {isBalanceHidden ? '$ ••••••' : `$ ${generalBudget.toLocaleString('es-AR')}`}
+                </span>
+                {onOpenBudgetModal && (
+                  <button
+                    type="button"
+                    onClick={onOpenBudgetModal}
+                    className="text-purple-200 hover:text-white transition-colors p-0.5 cursor-pointer ml-0.5"
+                    title="Configurar presupuesto mensual"
+                  >
+                    <Pencil className="w-3 h-3 stroke-[2.5]" />
+                  </button>
+                )}
+              </div>
+
+              {!isDemoMode && (
                 <button
                   type="button"
-                  onClick={onOpenBudgetModal}
-                  className="text-purple-200 hover:text-white transition-colors p-0.5 cursor-pointer ml-0.5"
-                  title="Configurar presupuesto mensual"
+                  onClick={() => onOpenIncomeModal ? onOpenIncomeModal() : onOpenTransactionModal('ingreso')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer border border-white/20"
                 >
-                  <Pencil className="w-3 h-3 stroke-[2.5]" />
+                  <Plus className="w-3 h-3" />
+                  <span>Registrar ingreso</span>
                 </button>
               )}
             </div>
           </div>
         </div>
       </div>
+
+      {/* Recordatorio automático para registrar un ingreso de dinero */}
+      {!isDemoMode && !hasMoneySource && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl sm:rounded-3xl p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
+              <AlertCircle className="w-4.5 h-4.5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs sm:text-[13px] font-extrabold text-amber-950 leading-tight">
+                {totalExpenses > 0
+                  ? 'Falta registrar tu ingreso de dinero'
+                  : 'Cargá tu ingreso o saldo inicial'}
+              </p>
+              <p className="text-[11px] text-amber-800/90 mt-0.5 leading-snug">
+                {totalExpenses > 0
+                  ? `Tenés gastos por $ ${totalExpenses.toLocaleString('es-AR', { maximumFractionDigits: 2 })} en ${monthName}, pero todavía no cargaste ingresos ni saldo inicial para cubrirlos.`
+                  : `Todavía no registraste ingresos en ${monthName}. Sumá tu sueldo, cobro o saldo inicial para que tus gastos se descuenten de tu saldo disponible.`}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onOpenIncomeModal ? onOpenIncomeModal() : onOpenTransactionModal('ingreso')}
+              className="px-3 py-2 rounded-xl bg-[#F95420] hover:bg-[#E04412] text-white text-xs font-extrabold shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
+            >
+              <Plus className="w-3.5 h-3.5 stroke-[2.6]" />
+              <span>Registrar ingreso</span>
+            </button>
+            {onNavigateTab && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('wallets')}
+                className="px-3 py-2 rounded-xl bg-white hover:bg-amber-100/60 text-amber-900 border border-amber-200 text-xs font-bold transition-colors cursor-pointer"
+              >
+                Cuentas
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {!isDemoMode && hasMoneySource && availableBalance < 0 && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2.5 shadow-2xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            <p className="text-[11px] sm:text-xs font-semibold text-rose-900 truncate">
+              Tus gastos superaron tus ingresos por <strong className="font-black">$ {Math.abs(availableBalance).toLocaleString('es-AR', { maximumFractionDigits: 2 })}</strong>. ¿Te faltó registrar un ingreso?
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenIncomeModal ? onOpenIncomeModal() : onOpenTransactionModal('ingreso')}
+            className="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold shrink-0 cursor-pointer transition-colors"
+          >
+            + Ingreso
+          </button>
+        </div>
+      )}
 
       {/* ═══════════════════════════════════════════════════════════════════ */}
       {/* 4. 2 CARDS ROW (LÍMITE DIARIO RESTANTE & ALERTA DE PRESUPUESTO)     */}
@@ -1350,7 +1481,11 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   className="py-1.5 sm:py-2 flex items-center justify-between gap-2.5 hover:bg-[#F7F3FC]/50 rounded-xl px-1 transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-7.5 h-7.5 rounded-lg bg-orange-500/10 text-orange-600 flex items-center justify-center text-xs flex-shrink-0">
+                    <div className={`w-7.5 h-7.5 rounded-lg flex items-center justify-center text-xs flex-shrink-0 ${
+                      tx.isIncome
+                        ? 'bg-emerald-500/10 text-emerald-600'
+                        : 'bg-orange-500/10 text-orange-600'
+                    }`}>
                       {tx.emoji}
                     </div>
                     <div className="min-w-0">
@@ -1360,8 +1495,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1 flex-shrink-0">
-                    <span className="text-xs font-black text-[#F95420] tabular-nums">
-                      - ${tx.amount.toLocaleString('es-AR')}
+                    <span className={`text-xs font-black tabular-nums ${
+                      tx.isIncome ? 'text-emerald-600' : 'text-[#F95420]'
+                    }`}>
+                      {tx.isIncome ? '+' : '-'} ${tx.amount.toLocaleString('es-AR', { maximumFractionDigits: 2 })}
                     </span>
                     <ChevronRight className="w-3 h-3 text-[#7C8498]" />
                   </div>

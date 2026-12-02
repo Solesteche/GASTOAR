@@ -1,6 +1,6 @@
 import React from 'react';
 import { VoiceExpenseModal } from './VoiceExpenseModal';
-import { Budgets, CategoryMap, CoupleProfile, Transaction, Goal, GoalContribution } from '../types';
+import { Budgets, CategoryMap, CoupleProfile, ExpenseMode, Transaction, Goal, GoalContribution } from '../types';
 
 interface AiAssistantModalProps {
   isOpen: boolean;
@@ -11,6 +11,7 @@ interface AiAssistantModalProps {
   transactions: Transaction[];
   budgets: Budgets;
   goals?: Goal[];
+  activeMode?: ExpenseMode;
   onAddGoal?: (goalData: Omit<Goal, 'id' | 'createdAt'>) => Goal;
   onAddGoalContribution?: (goalId: string, contribution: Omit<GoalContribution, 'id'>) => void;
   onShowToast: (msg: string, type: 'success' | 'error' | 'info') => void;

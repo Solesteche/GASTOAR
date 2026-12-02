@@ -3027,6 +3027,7 @@ export default function App() {
                 categoryMap={categoryMap}
                 budgets={budgets}
                 goals={goals}
+                wallets={wallets}
                 isDemoMode={isDemoMode}
                 activeMode={activeMode}
                 onModeChange={handleModeChange}
@@ -3304,6 +3305,7 @@ export default function App() {
         transactions={transactions}
         budgets={budgets}
         goals={goals}
+        activeMode={activeMode}
         onAddGoal={handleAddGoal}
         onAddGoalContribution={handleAddContribution}
         onAddTransaction={handleSaveTransaction}
