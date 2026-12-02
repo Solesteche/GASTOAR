@@ -422,6 +422,28 @@ export const DEFAULT_LEARNED_MERCHANTS: LearnedMerchant[] = [
     source: 'manual'
   },
   {
+    id: 'edenor',
+    keyword: 'edenor',
+    merchantName: 'Edenor',
+    categoria: 'Servicios',
+    subcategoria: 'Luz / Electricidad (Edenor, Edesur, Provincial)',
+    defaultMetodoPago: 'Débito',
+    frequency: 10,
+    lastUsed: Date.now(),
+    source: 'manual'
+  },
+  {
+    id: 'edesur',
+    keyword: 'edesur',
+    merchantName: 'Edesur',
+    categoria: 'Servicios',
+    subcategoria: 'Luz / Electricidad (Edenor, Edesur, Provincial)',
+    defaultMetodoPago: 'Débito',
+    frequency: 10,
+    lastUsed: Date.now(),
+    source: 'manual'
+  },
+  {
     id: 'luz',
     keyword: 'luz',
     merchantName: 'Luz',
@@ -433,11 +455,77 @@ export const DEFAULT_LEARNED_MERCHANTS: LearnedMerchant[] = [
     source: 'manual'
   },
   {
+    id: 'metrogas',
+    keyword: 'metrogas',
+    merchantName: 'Metrogas',
+    categoria: 'Servicios',
+    subcategoria: 'Gas Natural / Garrafa (Metrogas, Naturgy)',
+    defaultMetodoPago: 'Débito',
+    frequency: 12,
+    lastUsed: Date.now(),
+    source: 'manual'
+  },
+  {
+    id: 'naturgy',
+    keyword: 'naturgy',
+    merchantName: 'Naturgy',
+    categoria: 'Servicios',
+    subcategoria: 'Gas Natural / Garrafa (Metrogas, Naturgy)',
+    defaultMetodoPago: 'Débito',
+    frequency: 12,
+    lastUsed: Date.now(),
+    source: 'manual'
+  },
+  {
+    id: 'camuzzi',
+    keyword: 'camuzzi',
+    merchantName: 'Camuzzi',
+    categoria: 'Servicios',
+    subcategoria: 'Gas Natural / Garrafa (Metrogas, Naturgy)',
+    defaultMetodoPago: 'Débito',
+    frequency: 12,
+    lastUsed: Date.now(),
+    source: 'manual'
+  },
+  {
     id: 'gas',
     keyword: 'gas',
     merchantName: 'Gas',
     categoria: 'Servicios',
     subcategoria: 'Gas Natural / Garrafa (Metrogas, Naturgy)',
+    defaultMetodoPago: 'Débito',
+    frequency: 10,
+    lastUsed: Date.now(),
+    source: 'manual'
+  },
+  {
+    id: 'aysa',
+    keyword: 'aysa',
+    merchantName: 'AySA',
+    categoria: 'Servicios',
+    subcategoria: 'Agua & Cloacas (AySA, Provincial)',
+    defaultMetodoPago: 'Débito',
+    frequency: 10,
+    lastUsed: Date.now(),
+    source: 'manual'
+  },
+  {
+    id: 'fibertel',
+    keyword: 'fibertel',
+    merchantName: 'Fibertel / Personal',
+    categoria: 'Servicios',
+    subcategoria: 'Internet Fibra Óptica & Wi-Fi',
+    defaultMetodoPago: 'Débito',
+    frequency: 10,
+    lastUsed: Date.now(),
+    source: 'manual'
+  },
+  {
+    id: 'telecentro',
+    keyword: 'telecentro',
+    merchantName: 'Telecentro',
+    categoria: 'Servicios',
+    subcategoria: 'Internet Fibra Óptica & Wi-Fi',
     defaultMetodoPago: 'Débito',
     frequency: 10,
     lastUsed: Date.now(),

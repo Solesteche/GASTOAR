@@ -1602,147 +1602,224 @@ app.post("/api/admin/accounts/delete", (req, res) => {
   }
 });
 
+const SERVER_SPANISH_WORD_VALUES: Record<string, number> = {
+  cero: 0, un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9,
+  diez: 10, once: 11, doce: 12, trece: 13, catorce: 14, quince: 15, dieciseis: 16, dieciséis: 16, diecisiete: 17, dieciocho: 18, diecinueve: 19,
+  veinte: 20, veintiun: 21, veintiún: 21, veintiuno: 21, veintiuna: 21, veintidos: 22, veintidós: 22, veintitres: 23, veintitrés: 23,
+  veinticuatro: 24, veinticinco: 25, veintiseis: 26, veintiséis: 26, veintisiete: 27, veintiocho: 28, veintinueve: 29,
+  treinta: 30, cuarenta: 40, cincuenta: 50, sesenta: 60, setenta: 70, ochenta: 80, noventa: 90,
+  cien: 100, ciento: 100, doscientos: 200, doscientas: 200, trescientos: 300, trescientas: 300,
+  cuatrocientos: 400, cuatrocientas: 400, quinientos: 500, quinientas: 500, seiscientos: 600, seiscientas: 600,
+  setecientos: 700, setecientas: 700, ochocientos: 800, ochocientas: 800, novecientos: 900, novecientas: 900,
+};
+
+function parseServerSpanishUnder100Words(phrase: string): number | null {
+  const tokens = phrase.toLowerCase().trim().split(/\s+/).filter((t) => t && t !== 'y');
+  if (tokens.length === 0) return null;
+  let acc = 0;
+  let matchedAny = false;
+  for (const tok of tokens) {
+    if (SERVER_SPANISH_WORD_VALUES[tok] !== undefined && SERVER_SPANISH_WORD_VALUES[tok] < 100) {
+      acc += SERVER_SPANISH_WORD_VALUES[tok];
+      matchedAny = true;
+    } else {
+      break;
+    }
+  }
+  return matchedAny ? acc : null;
+}
+
+function extractServerTrailingCents(afterText: string): number {
+  if (!afterText) return 0;
+  const numCentsMatch = afterText.match(
+    /^\s*(?:pesos\s+)?(?:con|coma|punto)\s+(\d{1,2})(?:\s*centavos?)?(?!\s*(?:cuotas?|meses?|pagos?|%|\d))\b/i
+  );
+  if (numCentsMatch) {
+    const raw = numCentsMatch[1];
+    const hasCentavosWord = /centavos?/i.test(numCentsMatch[0]);
+    const val = parseInt(raw, 10);
+    if (!isNaN(val) && val >= 0 && val < 100) {
+      return raw.length === 1 && !hasCentavosWord ? val / 10 : val / 100;
+    }
+  }
+  const wordCentsMatch = afterText.match(
+    /^\s*(?:pesos\s+)?(?:con|coma|punto)\s+(cero\s+)?([a-záéíóúñ]+(?:\s+y\s+[a-záéíóúñ]+)?)(?:\s*centavos?)?(?!\s*(?:cuotas?|meses?|pagos?))\b/i
+  );
+  if (wordCentsMatch) {
+    const hasLeadingZero = Boolean(wordCentsMatch[1]);
+    const hasCentavosWord = /centavos?/i.test(wordCentsMatch[0]);
+    const parsed = parseServerSpanishUnder100Words(wordCentsMatch[2]);
+    if (parsed !== null && parsed >= 0 && parsed < 100) {
+      return (hasLeadingZero || hasCentavosWord || parsed >= 10) ? parsed / 100 : parsed / 10;
+    }
+  }
+  return 0;
+}
+
+function parseServerSpanishCompoundWords(text: string): number | null {
+  const words = text.toLowerCase().replace(/[^\wáéíóúñ\s]/g, ' ').split(/\s+/).filter(Boolean);
+  let bestVal: number | null = null;
+  let i = 0;
+  while (i < words.length) {
+    const w = words[i];
+    if (SERVER_SPANISH_WORD_VALUES[w] === undefined && w !== 'mil' && w !== 'palo' && w !== 'millon' && w !== 'millón') {
+      i += 1;
+      continue;
+    }
+    let total = 0;
+    let current = 0;
+    let hasMultiplier = false;
+    let j = i;
+    while (j < words.length) {
+      const tok = words[j];
+      if (tok === 'y') { j += 1; continue; }
+      if (SERVER_SPANISH_WORD_VALUES[tok] !== undefined) {
+        current += SERVER_SPANISH_WORD_VALUES[tok];
+        j += 1;
+      } else if (tok === 'mil' || tok === 'luca' || tok === 'lucas') {
+        total += (current || 1) * 1000;
+        current = 0;
+        hasMultiplier = true;
+        j += 1;
+      } else if (tok === 'palo' || tok === 'palos' || tok === 'millon' || tok === 'millón' || tok === 'millones') {
+        total += (current || 1) * 1000000;
+        current = 0;
+        hasMultiplier = true;
+        j += 1;
+      } else {
+        break;
+      }
+    }
+    let value = total + current;
+    if (value >= 10 || (hasMultiplier && value > 0)) {
+      const restPhrase = words.slice(j).join(' ');
+      const cents = extractServerTrailingCents(' ' + restPhrase);
+      value = Number((value + cents).toFixed(2));
+      if (bestVal === null || value > bestVal) bestVal = value;
+    }
+    i = Math.max(i + 1, j);
+  }
+  return bestVal;
+}
+
 // Argentine spoken number parser for voice expense processing
 function parseArgentineAmount(text: string): number | null {
   if (!text) return null;
   const clean = text.toLowerCase().trim();
+  const cleanForNumber = clean
+    .replace(/\b(?:en\s+)?\d{1,2}\s+cuotas?\b/gi, ' ')
+    .replace(/\ben\s+(?:3|6|12|18|24)\b/gi, ' ')
+    .replace(/\bel\s+\d{1,2}(?:\s+de\s+[a-záéíóú]+)?\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
-  // 1. Direct 4+ digit numbers FIRST (e.g. "11000", "50000", "$50000", "$11000", "audio de 11000")
-  const largeDirectMatch = clean.match(/\$?\s*(\d{4,9})\b/);
-  if (largeDirectMatch) {
-    const val = parseInt(largeDirectMatch[1], 10);
-    if (!isNaN(val) && val > 0) return val;
-  }
+  const combineWithDecimal = (base: number, decDigits?: string, fullMatchText?: string, matchIndex?: number): number => {
+    if (decDigits) {
+      const decVal = parseFloat(`0.${decDigits}`);
+      if (!isNaN(decVal)) return Number((base + decVal).toFixed(2));
+    }
+    if (typeof matchIndex === 'number' && fullMatchText) {
+      const after = cleanForNumber.slice(matchIndex + fullMatchText.length);
+      const cents = extractServerTrailingCents(after);
+      if (cents > 0) return Number((base + cents).toFixed(2));
+    }
+    return base;
+  };
 
-  // 2. Spoken Argentine words for thousands / lucas
-  const wordsToNumbers: Array<{ phrase: string; value: number }> = [
-    { phrase: 'un millon', value: 1000000 },
-    { phrase: 'un millón', value: 1000000 },
-    { phrase: 'quinientos mil', value: 500000 },
-    { phrase: 'quinientas lucas', value: 500000 },
-    { phrase: 'cuatrocientos mil', value: 400000 },
-    { phrase: 'cuatrocientas lucas', value: 400000 },
-    { phrase: 'trescientos mil', value: 300000 },
-    { phrase: 'trescientas lucas', value: 300000 },
-    { phrase: 'doscientos mil', value: 200000 },
-    { phrase: 'doscientas lucas', value: 200000 },
-    { phrase: 'ciento cincuenta mil', value: 150000 },
-    { phrase: 'ciento cincuenta lucas', value: 150000 },
-    { phrase: 'cien mil', value: 100000 },
-    { phrase: 'cien lucas', value: 100000 },
-    { phrase: 'noventa mil', value: 90000 },
-    { phrase: 'noventa lucas', value: 90000 },
-    { phrase: 'ochenta mil', value: 80000 },
-    { phrase: 'ochenta lucas', value: 80000 },
-    { phrase: 'setenta mil', value: 70000 },
-    { phrase: 'setenta lucas', value: 70000 },
-    { phrase: 'sesenta mil', value: 60000 },
-    { phrase: 'sesenta lucas', value: 60000 },
-    { phrase: 'cincuenta y cinco mil', value: 55000 },
-    { phrase: 'cincuenta mil quinientos', value: 50500 },
-    { phrase: 'cincuenta mil', value: 50000 },
-    { phrase: 'cincuenta lucas', value: 50000 },
-    { phrase: 'cuarenta y cinco mil', value: 45000 },
-    { phrase: 'cuarenta mil', value: 40000 },
-    { phrase: 'cuarenta lucas', value: 40000 },
-    { phrase: 'treinta y cinco mil', value: 35000 },
-    { phrase: 'treinta y cinco lucas', value: 35000 },
-    { phrase: 'treinta mil', value: 30000 },
-    { phrase: 'treinta lucas', value: 30000 },
-    { phrase: 'veinticinco mil', value: 25000 },
-    { phrase: 'veinticinco lucas', value: 25000 },
-    { phrase: 'veinticuatro mil', value: 24000 },
-    { phrase: 'veintitres mil', value: 23000 },
-    { phrase: 'veintitrés mil', value: 23000 },
-    { phrase: 'veintidos mil', value: 22000 },
-    { phrase: 'veintidós mil', value: 22000 },
-    { phrase: 'veintiun mil', value: 21000 },
-    { phrase: 'veintiún mil', value: 21000 },
-    { phrase: 'veinte mil', value: 20000 },
-    { phrase: 'veinte lucas', value: 20000 },
-    { phrase: 'diecinueve mil', value: 19000 },
-    { phrase: 'dieciocho mil', value: 18000 },
-    { phrase: 'diecisiete mil', value: 17000 },
-    { phrase: 'dieciseis mil', value: 16000 },
-    { phrase: 'dieciséis mil', value: 16000 },
-    { phrase: 'quince mil', value: 15000 },
-    { phrase: 'quince lucas', value: 15000 },
-    { phrase: 'catorce mil', value: 14000 },
-    { phrase: 'catorce lucas', value: 14000 },
-    { phrase: 'trece mil', value: 13000 },
-    { phrase: 'trece lucas', value: 13000 },
-    { phrase: 'doce mil', value: 12000 },
-    { phrase: 'doce lucas', value: 12000 },
-    { phrase: 'once mil quinientos', value: 11500 },
-    { phrase: 'once mil doscientos', value: 11200 },
-    { phrase: 'once mil', value: 11000 },
-    { phrase: 'once lucas', value: 11000 },
-    { phrase: 'diez mil', value: 10000 },
-    { phrase: 'diez lucas', value: 10000 },
-    { phrase: 'nueve mil', value: 9000 },
-    { phrase: 'nueve lucas', value: 9000 },
-    { phrase: 'ocho mil', value: 8000 },
-    { phrase: 'ocho lucas', value: 8000 },
-    { phrase: 'siete mil', value: 7000 },
-    { phrase: 'siete lucas', value: 7000 },
-    { phrase: 'seis mil', value: 6000 },
-    { phrase: 'seis lucas', value: 6000 },
-    { phrase: 'cinco mil', value: 5000 },
-    { phrase: 'cinco lucas', value: 5000 },
-    { phrase: 'cuatro mil', value: 4000 },
-    { phrase: 'cuatro lucas', value: 4000 },
-    { phrase: 'tres mil', value: 3000 },
-    { phrase: 'tres lucas', value: 3000 },
-    { phrase: 'dos mil', value: 2000 },
-    { phrase: 'dos lucas', value: 2000 },
-    { phrase: 'un mil', value: 1000 },
-    { phrase: 'una luca', value: 1000 },
-  ];
-
-  for (const item of wordsToNumbers) {
-    if (clean.includes(item.phrase)) {
-      return item.value;
+  // 1a. Speech-recognition artifact e.g. "36 1603 con 73" -> 36603.73
+  const splitSpeechMatch = cleanForNumber.match(/\b(\d{1,3})\s+(1\d{3})\b(?:[.,](\d{1,2}))?/);
+  if (splitSpeechMatch && typeof splitSpeechMatch.index === 'number') {
+    const thousandsPart = parseInt(splitSpeechMatch[1], 10);
+    const tailFourDigits = parseInt(splitSpeechMatch[2], 10);
+    if (!isNaN(thousandsPart) && thousandsPart > 0 && !isNaN(tailFourDigits)) {
+      return combineWithDecimal(
+        thousandsPart * 1000 + (tailFourDigits % 1000),
+        splitSpeechMatch[3],
+        splitSpeechMatch[0],
+        splitSpeechMatch.index
+      );
     }
   }
 
-  // 3. Numbers with "mil" / "k" / "lucas" e.g. "11 mil", "50mil", "50 lucas", "11 lucas", "11k", "50k"
-  const milRegex = /(\d+(?:[.,]\d+)?)\s*(mil|k|lucas?)\b/i;
-  const milMatch = clean.match(milRegex);
-  if (milMatch) {
-    const base = parseFloat(milMatch[1].replace(',', '.'));
-    if (!isNaN(base) && base > 0) {
-      return Math.round(base * 1000);
+  // 1b. Mixed number + "mil" + remainder digits: e.g. "36 mil 603 con 73"
+  const mixedMilMatch = cleanForNumber.match(/\b(\d{1,3})\s*mil\s+(\d{1,3})\b(?:[.,](\d{1,2}))?/i);
+  if (mixedMilMatch && typeof mixedMilMatch.index === 'number') {
+    const kPart = parseInt(mixedMilMatch[1], 10);
+    const unitPart = parseInt(mixedMilMatch[2], 10);
+    if (!isNaN(kPart) && !isNaN(unitPart)) {
+      return combineWithDecimal(kPart * 1000 + unitPart, mixedMilMatch[3], mixedMilMatch[0], mixedMilMatch.index);
     }
   }
 
-  // 4. Dotted or comma thousands e.g. "50.000", "11.000", "11,000", "50,000", "1.250.000"
-  const thousandsMatch = clean.match(/\b(\d{1,3})[.,](\d{3})(?:[.,](\d{3}))?(?:[.,](\d{1,2}))?\b/);
-  if (thousandsMatch) {
-    const p1 = thousandsMatch[1];
-    const p2 = thousandsMatch[2];
-    const p3 = thousandsMatch[3] || '';
-    const decimals = thousandsMatch[4] ? '.' + thousandsMatch[4] : '';
-    const combined = `${p1}${p2}${p3}${decimals}`;
-    const val = parseFloat(combined);
-    if (!isNaN(val) && val > 0) return val;
-  }
-
-  // 5. Space-separated thousands (speech recognition: "11 000", "50 000")
-  const spaceMatch = clean.match(/\b(\d{1,3})\s+(\d{3})(?:\s+(\d{3}))?\b/);
-  if (spaceMatch) {
+  // 1c. Space-separated thousands (speech recognition: "36 603", "11 000", "50 000")
+  const spaceMatch = cleanForNumber.match(/\b(\d{1,3})\s+(\d{3})(?:\s+(\d{3}))?\b(?:[.,](\d{1,2}))?/);
+  if (spaceMatch && typeof spaceMatch.index === 'number') {
     const fullStr = spaceMatch[1] + spaceMatch[2] + (spaceMatch[3] || '');
     const val = parseInt(fullStr, 10);
-    if (!isNaN(val) && val > 0) return val;
+    if (!isNaN(val) && val > 0) return combineWithDecimal(val, spaceMatch[4], spaceMatch[0], spaceMatch.index);
   }
 
-  // 6. Speech recognition artifacts where thousands were transcribed as ".00" or ",00" (e.g. "11.00", "50.00")
-  const dotDoubleZeroMatch = clean.match(/\b(\d{1,3})[.,]00\b/);
+  // 2. Dotted or comma thousands with optional decimals/cents ("36.603,73", "36,603.73", "50.000")
+  const arThousandsMatch = cleanForNumber.match(/\b(\d{1,3}(?:\.\d{3})+)(?:,(\d{1,2}))?\b/);
+  if (arThousandsMatch && typeof arThousandsMatch.index === 'number') {
+    const intVal = parseInt(arThousandsMatch[1].replace(/\./g, ''), 10);
+    if (!isNaN(intVal) && intVal > 0) return combineWithDecimal(intVal, arThousandsMatch[2], arThousandsMatch[0], arThousandsMatch.index);
+  }
+
+  const usThousandsMatch = cleanForNumber.match(/\b(\d{1,3}(?:,\d{3})+)(?:\.(\d{1,2}))?\b/);
+  if (usThousandsMatch && typeof usThousandsMatch.index === 'number') {
+    const intVal = parseInt(usThousandsMatch[1].replace(/,/g, ''), 10);
+    if (!isNaN(intVal) && intVal > 0) return combineWithDecimal(intVal, usThousandsMatch[2], usThousandsMatch[0], usThousandsMatch.index);
+  }
+
+  // 3. Direct 4+ digit numbers with optional decimals or "con XX" (e.g. "36603.73", "36603 con 73")
+  const largeDirectMatch = cleanForNumber.match(/\$?\s*(\d{4,9})(?:[.,](\d{1,2}))?\b/);
+  if (largeDirectMatch && typeof largeDirectMatch.index === 'number') {
+    const val = parseInt(largeDirectMatch[1], 10);
+    if (!isNaN(val) && val > 0) return combineWithDecimal(val, largeDirectMatch[2], largeDirectMatch[0], largeDirectMatch.index);
+  }
+
+  // 4. Numbers with "mil" / "k" / "lucas"
+  const milMatch = cleanForNumber.match(/(\d+(?:[.,]\d+)?)\s*(mil|k|lucas?)\b/i);
+  if (milMatch && typeof milMatch.index === 'number') {
+    const base = parseFloat(milMatch[1].replace(',', '.'));
+    if (!isNaN(base) && base > 0) return combineWithDecimal(Math.round(base * 1000), undefined, milMatch[0], milMatch.index);
+  }
+
+  // 5. Full Spanish compound words ("treinta y seis mil seiscientos tres con setenta y tres")
+  const compoundVal = parseServerSpanishCompoundWords(cleanForNumber);
+  if (compoundVal !== null && compoundVal > 0) return compoundVal;
+
+  // 6. Speech recognition artifacts where thousands were transcribed as ".00" or ",00"
+  const dotDoubleZeroMatch = cleanForNumber.match(/\b(\d{1,3})[.,]00\b/);
   if (dotDoubleZeroMatch) {
     const baseNum = parseInt(dotDoubleZeroMatch[1], 10);
     if (!isNaN(baseNum) && baseNum > 0) return baseNum * 1000;
   }
 
-  // 7. Spoken Argentine shortcut numbers before preposition/merchant (e.g. "50 en farmacia", "11 en verduleria")
+  // 7. Smaller numbers with explicit decimals or "con XX" centavos BEFORE shortcut rules
+  const smallWithDecimalOrCentsMatch = cleanForNumber.match(
+    /\$?\s*(\d{1,3})(?:[.,](\d{1,2})\b|\s+(?:pesos\s+)?(?:con|coma|punto)\s+(\d{1,2})(?:\s*centavos?)?(?!\s*(?:cuotas?|meses?|pagos?|%|\d))\b)/i
+  );
+  if (smallWithDecimalOrCentsMatch) {
+    const intVal = parseInt(smallWithDecimalOrCentsMatch[1], 10);
+    if (!isNaN(intVal) && intVal > 0) {
+      if (smallWithDecimalOrCentsMatch[2]) {
+        const decVal = parseFloat(`0.${smallWithDecimalOrCentsMatch[2]}`);
+        if (!isNaN(decVal)) return Number((intVal + decVal).toFixed(2));
+      } else if (smallWithDecimalOrCentsMatch[3]) {
+        const rawC = smallWithDecimalOrCentsMatch[3];
+        const hasCentWord = /centavos?/i.test(smallWithDecimalOrCentsMatch[0]);
+        const cVal = parseInt(rawC, 10);
+        if (!isNaN(cVal)) {
+          const cents = rawC.length === 1 && !hasCentWord ? cVal / 10 : cVal / 100;
+          return Number((intVal + cents).toFixed(2));
+        }
+      }
+    }
+  }
+
+  // 8. Spoken Argentine shortcut numbers before preposition/merchant
   const wordShortcuts: Array<{ word: string; value: number }> = [
     { word: 'cincuenta', value: 50000 },
     { word: 'cuarenta', value: 40000 },
@@ -1758,34 +1835,34 @@ function parseArgentineAmount(text: string): number | null {
     { word: 'cien', value: 100000 },
   ];
   for (const s of wordShortcuts) {
-    const regexShortcut = new RegExp(`\\b${s.word}\\s+(?:en|de|para|con|al|a)\\b`, 'i');
-    if (regexShortcut.test(clean)) return s.value;
+    const regexShortcut = new RegExp(`\\b${s.word}\\s+(?:en|de|para|al|a)\\b`, 'i');
+    if (regexShortcut.test(cleanForNumber)) return s.value;
   }
 
-  const numericShortcutMatch = clean.match(/\b(\d{1,3})\s+(?:en|de|para|con|al|a)\b/i);
+  const numericShortcutMatch = cleanForNumber.match(/\b(\d{1,3})\s+(?:en|de|para|al|a)\b(?!\s*(?:pesos|centavos|\d))/i);
   if (numericShortcutMatch) {
     const num = parseInt(numericShortcutMatch[1], 10);
-    if (!isNaN(num) && num > 0 && num <= 500) return num * 1000;
+    if (!isNaN(num) && num >= 5 && num <= 150) return num * 1000;
   }
 
-  // 8. Direct standard smaller numbers with optional decimals
-  const directMatch = clean.match(/\$?\s*(\d+(?:[.,]\d{1,2})?)\b/);
+  // 9. Direct standard smaller integer numbers
+  const directMatch = cleanForNumber.match(/\$?\s*(\d{1,3})\b/);
   if (directMatch) {
-    const val = parseFloat(directMatch[1].replace(',', '.'));
-    if (!isNaN(val) && val > 0) {
-      if (val === 11) return 11000;
-      if (val === 50) return 50000;
-      if (val <= 150 && (clean.includes('farmacia') || clean.includes('coto') || clean.includes('super') || clean.includes('nafta') || clean.includes('verduleria') || clean.includes('carniceria'))) {
-        return val * 1000;
+    const intVal = parseInt(directMatch[1], 10);
+    if (!isNaN(intVal) && intVal > 0) {
+      if (intVal === 11) return 11000;
+      if (intVal === 50) return 50000;
+      if (intVal <= 150 && (clean.includes('farmacia') || clean.includes('coto') || clean.includes('super') || clean.includes('nafta') || clean.includes('verduleria') || clean.includes('carniceria'))) {
+        return intVal * 1000;
       }
-      return val;
+      return intVal;
     }
   }
 
-  // 9. Lone words without preposition
+  // 10. Lone words without preposition
   for (const s of wordShortcuts) {
     const regexLone = new RegExp(`\\b${s.word}\\b`, 'i');
-    if (regexLone.test(clean)) return s.value;
+    if (regexLone.test(cleanForNumber)) return s.value;
   }
 
   return null;
@@ -1855,13 +1932,15 @@ Ejemplos de frases:
 - "ingreso de 75000 por honorarios" -> tipoOperacion: "ingreso", monto: 75000, concepto: "Honorarios", categoria: "Ingresos", subcategoria: "Honorarios"
 
 REGLAS CRÍTICAS DE NÚMEROS Y MONTOS EN ARGENTINA:
-- EL MONTO DEBE SER UN NÚMERO ENTERO SIN PUNTOS NI COMAS (ej: 11000, 50000, 20000, 150000).
+- EL MONTO DEBE SER UN NÚMERO JSON VÁLIDO SIN SEPARADOR DE MILES (ej: 11000, 50000, 36603.73).
+- SI TIENE CENTAVOS / DECIMALES (ej: "36603.73", "36.603,73", "36603 con 73", "treinta y seis mil seiscientos tres con setenta y tres"), conserva EXACTAMENTE los 2 decimales con punto decimal JSON: 36603.73.
+- ATENCIÓN A ERRORES DE RECONOCIMIENTO DE VOZ: Si el texto dice "36 1603 con 73" o "36 603 con 73", el usuario dijo "treinta y seis mil seiscientos tres con 73" -> monto: 36603.73 (NUNCA 1603 ni 361603).
 - "once mil", "11 mil", "11 lucas", "11000", "11.000", "11 000", "11 en verduleria", "audio de 11000" -> monto: 11000 (NUNCA 11).
 - "cincuenta mil", "50 mil", "50 lucas", "50000", "50.000", "50 000", "50 en farmacia" -> monto: 50000 (NUNCA 50).
 - "veinte mil", "20 lucas", "20 en el chino" -> monto: 20000.
-- NUNCA escribas el monto como 11 ni 50 ni 20. En la economía argentina no existen gastos de $11 o $50 pesos, siempre representan miles.
-- NUNCA uses separador de miles con punto dentro del número JSON (ej: NUNCA escribas 50.000 ni 11.000 en el JSON porque se interpreta como 50 y 11). Escribe estrictamente 50000 y 11000.
+- NUNCA uses separador de miles con punto dentro del número JSON (ej: NUNCA escribas 50.000 ni 36.603 en el JSON porque se interpreta como 50 y 36.603). Escribe 50000 y 36603.73.
 - Si el usuario menciona una tarjeta (Visa, Mastercard, Naranja, BBVA, Santander, etc.), metodoPago debe ser "Crédito" y tarjetaNombre debe ser el nombre de la tarjeta.
+- Si menciona Metrogas, Edenor, Edesur, AySA, Naturgy, Camuzzi, usa ese nombre exacto como concepto (ej: "Metrogas", no solo "Gas").
 
 REGLAS ESTRICTAS DE CLASIFICACIÓN PARA ARGENTINA:
 - Si menciona delivery, helado, pizzeria, pizzería, pizza, empanadas, heladeria, heladería, sushi, rappi, pedidos ya, pedidosya -> Categoría: "Alimentación & Bebidas", Subcategoría: "Delivery (PedidosYa / Rappi)".
@@ -1875,7 +1954,7 @@ REGLAS ESTRICTAS DE CLASIFICACIÓN PARA ARGENTINA:
 - Si menciona peluquería, barbería, corte de pelo, estética, gimnasio, spa -> Categoría: "Cuidado Personal".
 - Si menciona alquiler -> Categoría: "Alquiler", Subcategoría: "Alquiler Mensual".
 - Si menciona expensas -> Categoría: "Expensas", Subcategoría: "Expensas Ordinarias".
-- Si menciona luz, Edenor, Edesur, gas, Metrogas, agua, AySA, internet, Fibertel, Personal, Claro, Movistar, celular -> Categoría: "Servicios".
+- Si menciona luz, Edenor, Edesur, gas, Metrogas, Naturgy, Camuzzi, agua, AySA, internet, Fibertel, Personal, Claro, Movistar, celular -> Categoría: "Servicios".
 - Si menciona fondo para, al fondo, a la meta, aporte a meta, ahorro para, para mendoza, fondo mendoza -> tipoOperacion: "meta", categoria: "Ahorro", subcategoria: "Metas & Fondos".
 - Si menciona sueldo, cobro, ingreso, cobré, honorarios, aguinaldo -> tipoOperacion: "ingreso", categoria: "Ingresos".
 
@@ -1894,7 +1973,7 @@ Usuarios de la cuenta: ${JSON.stringify(userNames || ["Yo", "Mi Pareja"])}.`;
           },
         },
         {
-          text: "Transcribe el audio e interpreta si es un gasto, un ingreso (ej: sueldo, cobro) o un aporte a meta/fondo de ahorro (ej: 'agregue 50000 al fondo para Mendoza'). Asigna tipoOperacion ('gasto', 'ingreso' o 'meta'), el monto como entero sin puntos (50000, 11000, nunca 50 u 11), la categoría y el nombre de la meta si aplica.",
+          text: "Transcribe el audio e interpreta si es un gasto, un ingreso (ej: sueldo, cobro) o un aporte a meta/fondo de ahorro. Asigna tipoOperacion ('gasto', 'ingreso' o 'meta'), el monto exacto en pesos argentinos con centavos si los tiene (ej: 36603.73, 50000, 11000; nunca separes miles con punto), la categoría, el comercio/concepto exacto (ej: Metrogas) y el nombre de la meta si aplica.",
         },
       ];
     } else {
@@ -1913,9 +1992,9 @@ Usuarios de la cuenta: ${JSON.stringify(userNames || ["Yo", "Mi Pareja"])}.`;
             transcripcion: { type: Type.STRING, description: "Transcripción literal de lo que dijo el usuario" },
             tipoOperacion: { type: Type.STRING, description: "gasto, ingreso o meta" },
             metaNombre: { type: Type.STRING, description: "Nombre de la meta si es un aporte a meta (ej: Mendoza, Vacaciones)" },
-            concepto: { type: Type.STRING, description: "Nombre del comercio o concepto general (ej: Coto, YPF, Farmacity)" },
+            concepto: { type: Type.STRING, description: "Nombre del comercio o concepto general (ej: Coto, YPF, Metrogas, Farmacity)" },
             descripcion: { type: Type.STRING, description: "Detalle conciso del movimiento" },
-            monto: { type: Type.INTEGER, description: "Monto total como número ENTERO en pesos argentinos (ej: 11000, 50000, 150000). NUNCA 11 ni 50." },
+            monto: { type: Type.NUMBER, description: "Monto total numérico en pesos argentinos con hasta 2 decimales si hay centavos (ej: 36603.73, 11000, 50000). NUNCA uses separador de miles." },
             categoria: { type: Type.STRING, description: "Categoría asignada según las disponibles" },
             subcategoria: { type: Type.STRING, description: "Subcategoría asignada" },
             tipoGasto: { type: Type.STRING, description: "individual o pareja" },
@@ -1947,7 +2026,7 @@ Usuarios de la cuenta: ${JSON.stringify(userNames || ["Yo", "Mi Pareja"])}.`;
 
     const parsedData = JSON.parse(sanitizedText);
 
-    // Robust validation for Argentine amounts: Prevent 11000 becoming 11 or 50000 becoming 50
+    // Robust validation for Argentine amounts: Prevent 11000 becoming 11, 50000 becoming 50, or speech-split 36 1603 con 73 becoming 1603
     const combinedContext = [
       parsedData.transcripcion || '',
       textPrompt || '',
@@ -1957,7 +2036,21 @@ Usuarios de la cuenta: ${JSON.stringify(userNames || ["Yo", "Mi Pareja"])}.`;
 
     const detectedLocal = parseArgentineAmount(combinedContext);
     if (detectedLocal && detectedLocal >= 1000) {
-      if (!parsedData.monto || parsedData.monto < 1000 || parsedData.monto === 11 || parsedData.monto === 50) {
+      const geminiMonto = Number(parsedData.monto || 0);
+      const hasSpeechSplitBug = /\b\d{1,3}\s+1\d{3}\b/.test(combinedContext) && geminiMonto !== detectedLocal;
+      const missingCentsFromGemini =
+        detectedLocal % 1 !== 0 &&
+        geminiMonto % 1 === 0 &&
+        Math.floor(geminiMonto) === Math.floor(detectedLocal);
+
+      if (
+        !geminiMonto ||
+        geminiMonto < 1000 ||
+        geminiMonto === 11 ||
+        geminiMonto === 50 ||
+        hasSpeechSplitBug ||
+        missingCentsFromGemini
+      ) {
         parsedData.monto = detectedLocal;
       }
     } else if (parsedData.monto > 0 && parsedData.monto < 1000) {

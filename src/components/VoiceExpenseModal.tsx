@@ -26,7 +26,6 @@ import { Budgets, CategoryMap, CoupleProfile, Transaction, Goal, GoalContributio
 import { formatCurrency } from '../utils/formatters';
 import { parseVoiceExpenseLocally, parseSpanishNumberWords, ParsedVoiceExpense } from '../utils/voiceExpenseParser';
 import { getLearnedPreferences, recordLearnedPreference } from '../utils/learnedPreferences';
-import { LearnedPreferencesModal } from './LearnedPreferencesModal';
 
 interface VoiceExpenseModalProps {
   isOpen: boolean;
@@ -91,7 +90,6 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
   const [editMetodoPago, setEditMetodoPago] = useState('Débito');
   const [editTarjetaNombre, setEditTarjetaNombre] = useState('Visa');
   const [selectedGoalId, setSelectedGoalId] = useState<string>('');
-  const [showLearnedPreferences, setShowLearnedPreferences] = useState(false);
 
   const recognitionRef = useRef<any>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
@@ -245,18 +243,28 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
             sub = foundDelivery;
           }
 
-          // Determine best, most accurate Argentine monto (prevent 11000 turning into 11, or 50000 into 50)
+          // Determine best, most accurate Argentine monto (prevent 11000 turning into 11, 50000 into 50, or speech-split 36 1603 con 73 into 1603)
           let finalMonto = localResult.monto;
           const returnedMonto = typeof geminiData.monto === 'number' ? geminiData.monto : 0;
-          
+
           // Re-evaluate transcription returned by Gemini or audio
           const transcriptionText = (geminiData.transcripcion || text || '').trim();
           const parsedFromTranscript = parseSpanishNumberWords(transcriptionText);
 
           if (parsedFromTranscript && parsedFromTranscript >= 1000) {
-            finalMonto = parsedFromTranscript;
+            // If Gemini extracted cents directly from audio (same integer part) while transcript dropped cents, keep Gemini's cents
+            if (
+              returnedMonto > 0 &&
+              returnedMonto % 1 !== 0 &&
+              parsedFromTranscript % 1 === 0 &&
+              Math.floor(returnedMonto) === Math.floor(parsedFromTranscript)
+            ) {
+              finalMonto = Number(returnedMonto.toFixed(2));
+            } else {
+              finalMonto = parsedFromTranscript;
+            }
           } else if (returnedMonto >= 1000) {
-            finalMonto = returnedMonto;
+            finalMonto = Number(returnedMonto.toFixed(2));
           } else if (returnedMonto > 0 && returnedMonto < 1000) {
             if (localResult.monto >= 1000) {
               finalMonto = localResult.monto;
@@ -267,7 +275,7 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
             } else if (returnedMonto <= 150) {
               finalMonto = returnedMonto * 1000;
             } else {
-              finalMonto = returnedMonto;
+              finalMonto = Number(returnedMonto.toFixed(2));
             }
           } else if (localResult.monto > 0) {
             finalMonto = localResult.monto;
@@ -287,9 +295,15 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
           const mergedUnconfirmedFields = geminiData.unconfirmedFields || localResult.unconfirmedFields || [];
           const mergedConfirmationQuestion = geminiData.confirmationQuestion || localResult.confirmationQuestion;
 
+          const resolvedConcept = isDiaMention
+            ? 'Supermercado Día'
+            : localResult.learnedPreferenceApplied && localResult.concepto && localResult.concepto !== 'Gasto por voz'
+            ? localResult.concepto
+            : (geminiData.concepto || localResult.concepto);
+
           setParsedExpense({
             transcripcion: geminiData.transcripcion || text,
-            concepto: isDiaMention ? 'Supermercado Día' : (geminiData.concepto || localResult.concepto),
+            concepto: resolvedConcept,
             descripcion: geminiData.descripcion || localResult.descripcion,
             monto: finalMonto,
             categoria: cat,
@@ -362,11 +376,16 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
       };
 
       recognition.onresult = (event: any) => {
+        const fullTranscript = Array.from(event.results)
+          .map((res: any) => res?.[0]?.transcript || '')
+          .join(' ')
+          .replace(/\s+/g, ' ')
+          .trim();
         const current = event.resultIndex;
-        const resultText = event.results[current][0].transcript;
+        const resultText = fullTranscript || event.results[current]?.[0]?.transcript || '';
         setTranscript(resultText);
 
-        if (event.results[current].isFinal) {
+        if (event.results[current]?.isFinal) {
           processSpokenExpense(resultText);
         }
       };
@@ -601,40 +620,22 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
         />
 
         {/* Header */}
-        <div className="bg-gradient-to-r from-[#2E0854] via-[#4A0E78] to-[#7928CA] text-white p-4 sm:p-5 flex items-center justify-between shrink-0">
-          <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-2xl bg-white/15 text-purple-200 border border-white/20 flex items-center justify-center font-bold shadow-xs">
-              <Mic className="w-5 h-5 text-purple-200" />
-            </div>
-            <div>
-              <h3 className="font-extrabold text-base leading-tight flex items-center gap-1.5 text-white">
-                <span>Registro de Gasto por Voz</span>
-                <span className="text-[10px] font-bold px-2 py-0.5 bg-purple-400/30 text-purple-100 rounded-full border border-purple-300/30">
-                  IA Automática
-                </span>
-              </h3>
-              <p className="text-[11px] text-purple-200">
-                Dictá o enviá un audio y la IA asignará el comercio, monto y categoría
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowLearnedPreferences(true)}
-              title="Ver y configurar comercios y preferencias aprendidas"
-              className="flex items-center gap-1.5 text-xs font-bold text-purple-100 bg-white/10 hover:bg-white/20 border border-white/20 px-2.5 py-1.5 rounded-xl transition-all cursor-pointer shadow-2xs"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-purple-200" />
-              <span className="hidden sm:inline">Comercios aprendidos</span>
-              <span className="sm:hidden">Comercios</span>
-            </button>
-            <button
-              onClick={onClose}
-              className="text-purple-200 hover:text-white p-1 rounded-lg transition-colors cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
+        <div className="relative bg-gradient-to-r from-[#2E0854] via-[#4A0E78] to-[#7928CA] text-white px-5 py-4 sm:px-6 sm:py-5 shrink-0 text-center">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar"
+            className="absolute right-3.5 top-3.5 sm:right-4 sm:top-4 text-purple-200 hover:text-white hover:bg-white/10 p-1.5 rounded-xl transition-colors cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <div className="flex flex-col items-center justify-center px-8">
+            <h3 className="font-extrabold text-base sm:text-lg leading-tight text-white tracking-tight">
+              Registro por Voz
+            </h3>
+            <p className="text-[11px] sm:text-xs text-purple-200 mt-1 max-w-xs">
+              Dictá o enviá un audio con tu gasto o ingreso y se cargará automáticamente
+            </p>
           </div>
         </div>
 
@@ -695,7 +696,7 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
             {(transcript || audioFileName) && (
               <div className="mt-3.5 w-full p-3 bg-purple-50/70 border border-purple-200/80 rounded-2xl flex items-center gap-2.5 text-left">
                 <Volume2 className="w-4 h-4 text-purple-700 shrink-0" />
-                <div className="text-xs text-purple-900 font-medium truncate flex-1">
+                <div className="text-xs text-purple-900 font-medium flex-1 break-words leading-snug">
                   <span className="font-bold text-purple-950">Audio detectado: </span>
                   <span className="italic">"{transcript || audioFileName}"</span>
                 </div>
@@ -945,6 +946,7 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
                         <span className="text-base font-extrabold text-slate-400">$</span>
                         <input
                           type="number"
+                          step="any"
                           value={editMonto || ''}
                           onChange={(e) => setEditMonto(parseFloat(e.target.value) || 0)}
                           className="w-full text-base sm:text-lg font-black text-slate-900 focus:outline-none"
@@ -997,7 +999,7 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
                     className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-orange-600 via-amber-600 to-orange-700 hover:from-orange-500 hover:to-amber-600 text-white font-extrabold text-sm shadow-md shadow-orange-700/20 transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-98"
                   >
                     <Target className="w-4 h-4" />
-                    <span>Confirmar Aporte (${editMonto.toLocaleString('es-AR')})</span>
+                    <span>Confirmar Aporte (${editMonto.toLocaleString('es-AR', { minimumFractionDigits: editMonto % 1 !== 0 ? 2 : 0, maximumFractionDigits: 2 })})</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>
@@ -1024,6 +1026,7 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
                         <span className="text-base font-extrabold text-emerald-600">$</span>
                         <input
                           type="number"
+                          step="any"
                           value={editMonto || ''}
                           onChange={(e) => setEditMonto(parseFloat(e.target.value) || 0)}
                           className="w-full text-base sm:text-lg font-black text-slate-900 focus:outline-none"
@@ -1091,7 +1094,7 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
                     className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-500 hover:to-teal-600 text-white font-extrabold text-sm shadow-md shadow-emerald-700/20 transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-98"
                   >
                     <DollarSign className="w-4 h-4" />
-                    <span>Registrar Ingreso (${editMonto.toLocaleString('es-AR')})</span>
+                    <span>Registrar Ingreso (${editMonto.toLocaleString('es-AR', { minimumFractionDigits: editMonto % 1 !== 0 ? 2 : 0, maximumFractionDigits: 2 })})</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>
@@ -1108,6 +1111,7 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
                         <span className="text-base font-extrabold text-slate-400">$</span>
                         <input
                           type="number"
+                          step="any"
                           value={editMonto || ''}
                           onChange={(e) => {
                             setEditMonto(parseFloat(e.target.value) || 0);
@@ -1277,7 +1281,7 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
                   >
                     <CheckCircle2 className="w-4 h-4" />
                     <span>
-                      Registrar Gasto (${editMonto.toLocaleString('es-AR')})
+                      Registrar Gasto (${editMonto.toLocaleString('es-AR', { minimumFractionDigits: editMonto % 1 !== 0 ? 2 : 0, maximumFractionDigits: 2 })})
                       {editMetodoPago === 'Crédito' && editTarjetaNombre ? ` • ${editTarjetaNombre}` : ''}
                     </span>
                     <ArrowRight className="w-4 h-4" />
@@ -1409,14 +1413,6 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
         </div>
 
       </div>
-
-      {/* Learned Preferences Modal */}
-      <LearnedPreferencesModal
-        isOpen={showLearnedPreferences}
-        onClose={() => setShowLearnedPreferences(false)}
-        categoryMap={categoryMap}
-        onShowToast={onShowToast}
-      />
     </div>
   );
 };
