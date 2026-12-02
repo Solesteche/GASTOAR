@@ -571,13 +571,34 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     const list = (transactions || [])
       .filter(t => t.tipoTransaccion !== 'ingreso')
       .slice(0, 4)
-      .map(t => ({
-        id: t.id,
-        title: t.descripcion || t.concepto || t.categoria || 'Gasto',
-        subtitle: `${t.fecha || 'Hoy'} · ${t.categoria || 'Varios'}`,
-        amount: t.monto || 0,
-        emoji: t.emoji || (t.categoria === 'Alimentación' ? '🛒' : t.categoria === 'Transporte' ? '🚗' : t.categoria === 'Salud' ? '💊' : '☕')
-      }));
+      .map(t => {
+        const catLower = (t.categoria || '').toLowerCase();
+        const fallbackEmoji = catLower.includes('aliment') || catLower.includes('super')
+          ? '🛒'
+          : catLower.includes('cafe') || catLower.includes('gastro') || catLower.includes('restau')
+          ? '☕'
+          : catLower.includes('transp') || catLower.includes('uber') || catLower.includes('auto')
+          ? '🚗'
+          : catLower.includes('salud') || catLower.includes('farma')
+          ? '💊'
+          : catLower.includes('serv') || catLower.includes('luz') || catLower.includes('gas')
+          ? '⚡'
+          : catLower.includes('vivien') || catLower.includes('alquiler')
+          ? '🏠'
+          : catLower.includes('tarjet')
+          ? '💳'
+          : catLower.includes('ocio') || catLower.includes('entrete')
+          ? '🍿'
+          : '💸';
+
+        return {
+          id: t.id,
+          title: t.concepto || t.descripcion || t.categoria || 'Gasto',
+          subtitle: `${t.fecha || 'Hoy'} · ${t.categoria || 'Varios'}`,
+          amount: t.monto || 0,
+          emoji: t.emoji || fallbackEmoji
+        };
+      });
 
     if (list.length > 0) {
       return list;

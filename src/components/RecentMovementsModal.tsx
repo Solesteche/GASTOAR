@@ -148,10 +148,11 @@ export const RecentMovementsModal: React.FC<RecentMovementsModalProps> = ({
 
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const title = (t.descripcion || t.concepto || '').toLowerCase();
+        const concept = (t.concepto || '').toLowerCase();
+        const desc = (t.descripcion || '').toLowerCase();
         const cat = (t.categoria || '').toLowerCase();
         const sub = (t.subcategoria || '').toLowerCase();
-        return title.includes(q) || cat.includes(q) || sub.includes(q);
+        return concept.includes(q) || desc.includes(q) || cat.includes(q) || sub.includes(q);
       }
       return true;
     });
@@ -361,7 +362,7 @@ export const RecentMovementsModal: React.FC<RecentMovementsModalProps> = ({
 
                         <div className="min-w-0">
                           <p className="text-xs sm:text-sm font-bold text-slate-800 dark:text-white truncate group-hover:text-[#7928CA] dark:group-hover:text-purple-300 transition-colors">
-                            {tx.descripcion || tx.concepto || 'Movimiento'}
+                            {tx.concepto || tx.descripcion || 'Movimiento'}
                           </p>
                           <div className="flex items-center gap-1.5 mt-0.5 text-[10px] sm:text-[11px] text-slate-400 dark:text-slate-500">
                             <span>{formatDate(tx.fecha)}</span>
