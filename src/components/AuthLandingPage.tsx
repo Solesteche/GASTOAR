@@ -30,7 +30,9 @@ import {
   Phone,
   AlertCircle,
   HelpCircle,
-  X
+  X,
+  Fingerprint,
+  Loader2
 } from 'lucide-react';
 import { BillingCycle, CoupleProfile, SubscriptionPlan, SubscriptionPlanId, UserAccount } from '../types';
 import { GastoArBrand, GastoArHeroBrand } from './GastoArLogo';
@@ -42,6 +44,13 @@ import { WelcomeScreen } from './mobileScreens/WelcomeScreen';
 import { MobileLoginScreen } from './mobileScreens/MobileLoginScreen';
 import { OnboardingScreen } from './mobileScreens/OnboardingScreen';
 import { MobileRegisterScreen } from './mobileScreens/MobileRegisterScreen';
+import {
+  BiometricSecurityConfig,
+  getBiometricConfig,
+  markSessionUnlocked,
+  verifyBiometricCredential,
+  verifyPin,
+} from '../utils/biometricAuth';
 import { 
   registerWithEmailFirebase, 
   sendVerificationEmailFirebase, 
@@ -53,6 +62,7 @@ interface AuthLandingPageProps {
   initialTab?: 'login' | 'register';
   onTabChange?: (tab: 'login' | 'register') => void;
   onLogin: (email: string, password?: string) => Promise<{ success: boolean; error?: string }> | { success: boolean; error?: string };
+  onBiometricLogin?: (config: BiometricSecurityConfig) => Promise<{ success: boolean; error?: string }> | { success: boolean; error?: string };
   onRegister: (data: {
     name: string;
     lastName?: string;
@@ -75,12 +85,17 @@ export const AuthLandingPage: React.FC<AuthLandingPageProps> = ({
   initialTab = 'login',
   onTabChange,
   onLogin,
+  onBiometricLogin,
   onRegister,
   onGoogleLogin,
   onGuestDemo,
   onOpenAdminPanel,
 }) => {
   const [tab, setTab] = useState<'login' | 'register'>(initialTab);
+  const [savedBio] = useState<BiometricSecurityConfig | null>(() => getBiometricConfig());
+  const [isBioLoading, setIsBioLoading] = useState<boolean>(false);
+  const [showClassicBioPin, setShowClassicBioPin] = useState<boolean>(false);
+  const [classicBioPin, setClassicBioPin] = useState<string>('');
 
   useEffect(() => {
     if (initialTab) {
@@ -221,6 +236,54 @@ export const AuthLandingPage: React.FC<AuthLandingPageProps> = ({
       setErrorMsg(err.message || 'Error al conectar con Google.');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleClassicBiometricLogin = async () => {
+    if (!savedBio || !onBiometricLogin) return;
+    setErrorMsg('');
+    if (!savedBio.biometricEnabled && savedBio.pinHash) {
+      setShowClassicBioPin(true);
+      return;
+    }
+    setIsBioLoading(true);
+    try {
+      const check = await verifyBiometricCredential(savedBio.credentialId);
+      if (!check.ok) {
+        if (check.blockedByIframe && savedBio.pinHash) {
+          setShowClassicBioPin(true);
+        }
+        setErrorMsg(check.error || 'No se pudo validar tu huella.');
+        return;
+      }
+      markSessionUnlocked();
+      const res = await onBiometricLogin(savedBio);
+      if (!res.success && res.error) {
+        setErrorMsg(res.error);
+      }
+    } finally {
+      setIsBioLoading(false);
+    }
+  };
+
+  const handleClassicPinLogin = async () => {
+    if (!savedBio?.pinHash || !onBiometricLogin) return;
+    setErrorMsg('');
+    const valid = await verifyPin(classicBioPin, savedBio.pinHash);
+    if (!valid) {
+      setErrorMsg('PIN incorrecto. Intentá nuevamente.');
+      setClassicBioPin('');
+      return;
+    }
+    setIsBioLoading(true);
+    try {
+      markSessionUnlocked();
+      const res = await onBiometricLogin(savedBio);
+      if (!res.success && res.error) {
+        setErrorMsg(res.error);
+      }
+    } finally {
+      setIsBioLoading(false);
     }
   };
 
@@ -575,6 +638,7 @@ export const AuthLandingPage: React.FC<AuthLandingPageProps> = ({
               const res = await onLogin(email, pass);
               return res;
             }}
+            onBiometricLogin={onBiometricLogin}
             onGoogleLogin={handleGoogleSignIn}
             onGoToRegister={() => setMobileViewMode('register')}
             onForgotPassword={() => setIsForgotModalOpen(true)}
@@ -1106,6 +1170,50 @@ export const AuthLandingPage: React.FC<AuthLandingPageProps> = ({
                       </>
                     )}
                   </button>
+
+                  {savedBio?.enabled && onBiometricLogin && (savedBio.biometricEnabled || savedBio.pinHash) && (
+                    <div className="space-y-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={handleClassicBiometricLogin}
+                        disabled={isBioLoading}
+                        className="w-full py-2.5 px-4 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 font-bold text-xs transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                      >
+                        {isBioLoading ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-emerald-300" />
+                        ) : (
+                          <Fingerprint className="w-4 h-4 text-emerald-300" />
+                        )}
+                        <span>
+                          {savedBio.biometricEnabled
+                            ? `Ingresar con Huella (${savedBio.userName || savedBio.userEmail})`
+                            : `Ingresar con PIN rápido (${savedBio.userName || savedBio.userEmail})`}
+                        </span>
+                      </button>
+
+                      {showClassicBioPin && savedBio.pinHash && (
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="password"
+                            inputMode="numeric"
+                            maxLength={4}
+                            value={classicBioPin}
+                            onChange={(e) => setClassicBioPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                            placeholder="PIN 4 dígitos"
+                            className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-emerald-500/40 text-center text-xs font-black tracking-[0.35em] text-white focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleClassicPinLogin}
+                            disabled={classicBioPin.length !== 4 || isBioLoading}
+                            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                          >
+                            Entrar
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="pt-2 text-center">
                     <p className="text-xs text-slate-400">

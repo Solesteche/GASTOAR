@@ -9,12 +9,22 @@ import {
   AlertCircle, 
   ArrowRight,
   ShieldCheck,
-  Sparkles
+  Sparkles,
+  Fingerprint,
+  Loader2
 } from 'lucide-react';
+import {
+  BiometricSecurityConfig,
+  getBiometricConfig,
+  markSessionUnlocked,
+  verifyBiometricCredential,
+  verifyPin,
+} from '../../utils/biometricAuth';
 
 interface MobileLoginScreenProps {
   onBack?: () => void;
   onLogin: (email: string, pass: string) => Promise<{ success: boolean; error?: string }> | { success: boolean; error?: string };
+  onBiometricLogin?: (config: BiometricSecurityConfig) => Promise<{ success: boolean; error?: string }> | { success: boolean; error?: string };
   onGoogleLogin?: () => void;
   onGoToRegister: () => void;
   onForgotPassword?: (email: string) => void;
@@ -24,19 +34,73 @@ interface MobileLoginScreenProps {
 export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({
   onBack,
   onLogin,
+  onBiometricLogin,
   onGoogleLogin,
   onGoToRegister,
   onForgotPassword,
   onDemoLogin
 }) => {
-  const [email, setEmail] = useState('');
+  const [savedBio] = useState<BiometricSecurityConfig | null>(() => getBiometricConfig());
+  const [email, setEmail] = useState(() => getBiometricConfig()?.userEmail || '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
+  const [isBioLoading, setIsBioLoading] = useState(false);
+  const [showQuickPinInput, setShowQuickPinInput] = useState(false);
+  const [quickPin, setQuickPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [showForgotModal, setShowForgotModal] = useState(false);
   const [forgotSent, setForgotSent] = useState(false);
+
+  const handleBiometricUnlockLogin = async () => {
+    if (!savedBio || !onBiometricLogin) return;
+    setError(null);
+    if (!savedBio.biometricEnabled && savedBio.pinHash) {
+      setShowQuickPinInput(true);
+      return;
+    }
+    setIsBioLoading(true);
+    try {
+      const check = await verifyBiometricCredential(savedBio.credentialId);
+      if (!check.ok) {
+        if (check.blockedByIframe && savedBio.pinHash) {
+          setShowQuickPinInput(true);
+        }
+        setError(check.error || 'No se pudo validar tu huella.');
+        return;
+      }
+      markSessionUnlocked();
+      const res = await onBiometricLogin(savedBio);
+      if (!res.success && res.error) {
+        setError(res.error);
+      }
+    } finally {
+      setIsBioLoading(false);
+    }
+  };
+
+  const handleQuickPinLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!savedBio?.pinHash || !onBiometricLogin) return;
+    setError(null);
+    const valid = await verifyPin(quickPin, savedBio.pinHash);
+    if (!valid) {
+      setError('PIN incorrecto. Intentá nuevamente.');
+      setQuickPin('');
+      return;
+    }
+    setIsBioLoading(true);
+    try {
+      markSessionUnlocked();
+      const res = await onBiometricLogin(savedBio);
+      if (!res.success && res.error) {
+        setError(res.error);
+      }
+    } finally {
+      setIsBioLoading(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -204,6 +268,50 @@ export const MobileLoginScreen: React.FC<MobileLoginScreenProps> = ({
             )}
           </button>
         </form>
+
+        {/* Quick Biometric / PIN Login (when configured by user on this device) */}
+        {savedBio?.enabled && onBiometricLogin && (savedBio.biometricEnabled || savedBio.pinHash) && (
+          <div className="mt-4 space-y-2">
+            <button
+              type="button"
+              onClick={handleBiometricUnlockLogin}
+              disabled={isBioLoading}
+              className="w-full py-3 px-4 rounded-2xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
+            >
+              {isBioLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin text-emerald-700" />
+              ) : (
+                <Fingerprint className="w-4.5 h-4.5 text-emerald-700" />
+              )}
+              <span>
+                {savedBio.biometricEnabled
+                  ? `Ingresar con Huella (${savedBio.userName || savedBio.userEmail})`
+                  : `Ingresar con PIN rápido (${savedBio.userName || savedBio.userEmail})`}
+              </span>
+            </button>
+
+            {showQuickPinInput && savedBio.pinHash && (
+              <form onSubmit={handleQuickPinLogin} className="flex items-center gap-2">
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={quickPin}
+                  onChange={(e) => setQuickPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  placeholder="PIN 4 dígitos"
+                  className="flex-1 px-3 py-2 rounded-xl border border-emerald-300 bg-white text-center text-xs font-black tracking-[0.35em] text-slate-900 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={quickPin.length !== 4 || isBioLoading}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                >
+                  Entrar
+                </button>
+              </form>
+            )}
+          </div>
+        )}
 
         {/* Divider */}
         <div className="my-5 flex items-center gap-3">

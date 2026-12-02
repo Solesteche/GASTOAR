@@ -134,6 +134,18 @@ import {
 import { 
   SettingsScreen 
 } from './components/mobileScreens/SettingsScreen';
+import {
+  BiometricLockScreen
+} from './components/BiometricLockScreen';
+import {
+  BiometricSecurityConfig,
+  getBiometricConfig,
+  isSessionUnlocked,
+  lockCurrentSession,
+  markSessionUnlocked,
+  recordAppHiddenTimestamp,
+  shouldAutoLockAfterBackground,
+} from './utils/biometricAuth';
 import { 
   OnboardingWelcomeModal, 
   OnboardingSpotlightTour 
@@ -296,6 +308,31 @@ export default function App() {
   const [isDemoMode, setIsDemoMode] = useState<boolean>(() => {
     return localStorage.getItem('control_gastos_is_demo') === 'true';
   });
+
+  const [biometricConfig, setBiometricConfig] = useState<BiometricSecurityConfig | null>(() =>
+    getBiometricConfig(),
+  );
+  const [isAppLocked, setIsAppLocked] = useState<boolean>(() => {
+    const cfg = getBiometricConfig();
+    return Boolean(cfg?.enabled && !isSessionUnlocked());
+  });
+
+  // Auto-lock when app stays in background for 3+ minutes if local security lock is enabled
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      const cfg = getBiometricConfig();
+      if (!cfg?.enabled || !isAuthenticated || isDemoMode || isAdmin) return;
+      if (document.hidden) {
+        recordAppHiddenTimestamp();
+      } else if (shouldAutoLockAfterBackground(3 * 60 * 1000)) {
+        lockCurrentSession();
+        setBiometricConfig(cfg);
+        setIsAppLocked(true);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [isAuthenticated, isDemoMode, isAdmin]);
 
   const [currentUserAccount, setCurrentUserAccount] = useState<UserAccount | null>(() => {
     const saved = localStorage.getItem('control_gastos_account_v1');
@@ -2032,7 +2069,11 @@ export default function App() {
   };
 
   // Auth Handlers (Cloud-enabled for seamless Mobile <-> PC sync)
-  const handleLogin = async (email: string, password?: string): Promise<{ success: boolean; error?: string }> => {
+  const handleLogin = async (
+    email: string,
+    password?: string,
+    options?: { biometricVerified?: boolean },
+  ): Promise<{ success: boolean; error?: string }> => {
     try {
       setCloudSyncStatus('syncing');
       const cleanInput = email.trim();
@@ -2040,8 +2081,9 @@ export default function App() {
 
       // Firebase Auth es la fuente de verdad para cuentas nuevas. A diferencia
       // del archivo temporal de Vercel, funciona igual desde cualquier equipo.
-      try {
-        const firebaseUser = await loginWithEmailFirebase(cleanEmail, password || '');
+      if (!options?.biometricVerified) {
+        try {
+          const firebaseUser = await loginWithEmailFirebase(cleanEmail, password || '');
         const savedProfile = await getUserProfileFromFirestore(firebaseUser.uid);
         const cloudState = await getAppStateFromFirestore(firebaseUser.uid);
         const now = Date.now();
@@ -2122,6 +2164,8 @@ export default function App() {
         localStorage.setItem('control_gastos_is_admin', 'false');
         localStorage.setItem('control_gastos_is_demo', 'false');
         setCloudSyncStatus('synced');
+        markSessionUnlocked();
+        setIsAppLocked(false);
         showToast('¡Sesión iniciada! Tus datos se están sincronizando desde la nube ☁️', 'success');
         return { success: true };
       } catch (firebaseError: any) {
@@ -2130,6 +2174,7 @@ export default function App() {
         if (!['auth/user-not-found', 'auth/invalid-credential'].includes(firebaseError?.code)) {
           return { success: false, error: 'No se pudo iniciar sesión. Revisá el correo y la contraseña.' };
         }
+      }
       }
 
       let json: any = null;
@@ -2217,6 +2262,8 @@ export default function App() {
           syncUserProfileToFirestore(acc.id, acc).catch(() => {});
         }
 
+        markSessionUnlocked();
+        setIsAppLocked(false);
         showToast('¡Sesión iniciada con éxito! Información sincronizada desde la nube ☁️', 'success');
         return { success: true };
       }
@@ -2581,12 +2628,31 @@ export default function App() {
       // Sync profile to Firestore
       syncUserProfileToFirestore(user.uid, acc).catch(() => {});
 
+      markSessionUnlocked();
+      setIsAppLocked(false);
       showToast(`¡Bienvenido/a, ${name}! Sesión iniciada con Google ☁️`, 'success');
       return { success: true };
     } catch (err: any) {
       console.error('Error with Google Sign In:', err);
       return { success: false, error: err.message || 'Error al conectar con Google.' };
     }
+  };
+
+  const handleBiometricLogin = async (
+    config: BiometricSecurityConfig,
+  ): Promise<{ success: boolean; error?: string }> => {
+    const res = await handleLogin(config.userEmail, undefined, { biometricVerified: true });
+    if (res.success) {
+      return res;
+    }
+    if (config.authProvider === 'google') {
+      return await handleGoogleLogin();
+    }
+    return {
+      success: false,
+      error:
+        'Huella verificada, pero cerraste sesión por completo. Ingresá tu contraseña por única vez para volver a activar la sesión.',
+    };
   };
 
   const handleGuestDemo = () => {
@@ -2721,6 +2787,13 @@ export default function App() {
                     }
                     return res;
                   }}
+                  onBiometricLogin={async (cfg) => {
+                    const res = await handleBiometricLogin(cfg);
+                    if (res.success) {
+                      navigate((location.state as any)?.from?.pathname || '/', { replace: true });
+                    }
+                    return res;
+                  }}
                   onRegister={async (data) => {
                     const res = await handleRegister(data);
                     if (res.success) {
@@ -2753,7 +2826,19 @@ export default function App() {
           path="/*"
           element={
             <ProtectedRoute isAuthenticated={isAuthenticated} isAuthLoading={isAuthLoading}>
-              {isTrialExpired ? (
+              {!isDemoMode && !isAdmin && isAppLocked && biometricConfig?.enabled ? (
+                <BiometricLockScreen
+                  config={biometricConfig}
+                  onUnlock={() => {
+                    markSessionUnlocked();
+                    setIsAppLocked(false);
+                  }}
+                  onLogout={() => {
+                    setIsAppLocked(false);
+                    handleLogout();
+                  }}
+                />
+              ) : isTrialExpired ? (
                 <TrialExpiredBlockedScreen
                   userAccount={currentUserAccount}
                   subscription={activeUserSub}
@@ -3212,6 +3297,20 @@ export default function App() {
                 onLogout={handleLogout}
                 onShowToast={showToast}
                 onOpenOnboarding={handleRestartOnboardingTour}
+                onSecurityConfigChange={(cfg) => {
+                  setBiometricConfig(cfg);
+                  if (!cfg?.enabled) {
+                    setIsAppLocked(false);
+                  }
+                }}
+                onLockApp={() => {
+                  const cfg = getBiometricConfig();
+                  if (cfg?.enabled) {
+                    setBiometricConfig(cfg);
+                    lockCurrentSession();
+                    setIsAppLocked(true);
+                  }
+                }}
               />
             </div>
           )}

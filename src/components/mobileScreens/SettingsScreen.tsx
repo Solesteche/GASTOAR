@@ -16,7 +16,9 @@ import {
   Trash2,
   FileDown,
   Sparkles,
-  Compass
+  Compass,
+  Fingerprint,
+  Lock
 } from 'lucide-react';
 import { CoupleProfile, UserAccount } from '../../types';
 import {
@@ -26,6 +28,12 @@ import {
   getNotificationSettings,
   saveNotificationSettings,
 } from '../../services/localNotificationService';
+import {
+  BiometricSecurityConfig,
+  disableBiometricLock,
+  getBiometricConfig,
+} from '../../utils/biometricAuth';
+import { BiometricSetupModal } from '../BiometricSetupModal';
 
 interface SettingsScreenProps {
   onBack?: () => void;
@@ -38,6 +46,8 @@ interface SettingsScreenProps {
   onLogout: () => void;
   onShowToast?: (msg: string, type: 'success' | 'error' | 'info') => void;
   onOpenOnboarding?: () => void;
+  onSecurityConfigChange?: (config: BiometricSecurityConfig | null) => void;
+  onLockApp?: () => void;
 }
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
@@ -50,12 +60,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onExportData,
   onLogout,
   onShowToast,
-  onOpenOnboarding
+  onOpenOnboarding,
+  onSecurityConfigChange,
+  onLockApp
 }) => {
   const [notificationsDue, setNotificationsDue] = useState(() => getNotificationSettings().enabled);
   const [notificationsBudget, setNotificationsBudget] = useState(true);
   const [selectedCurrency, setSelectedCurrency] = useState(profile.currency || 'ARS');
-  const [biometricLock, setBiometricLock] = useState(false);
+  const [bioConfig, setBioConfig] = useState<BiometricSecurityConfig | null>(() => getBiometricConfig());
+  const biometricLock = Boolean(bioConfig?.enabled);
+  const [isBiometricModalOpen, setIsBiometricModalOpen] = useState(false);
 
   const [activeSubModal, setActiveSubModal] = useState<string | null>(null);
 
@@ -158,28 +172,70 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </div>
 
           {/* Privacy & Security */}
-          <div className="w-full p-3 rounded-2xl flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                <ShieldCheck className="w-4.5 h-4.5" />
+          <div className="w-full p-3 rounded-2xl space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                  {bioConfig?.biometricEnabled ? (
+                    <Fingerprint className="w-4.5 h-4.5" />
+                  ) : (
+                    <ShieldCheck className="w-4.5 h-4.5" />
+                  )}
+                </div>
+                <div>
+                  <span className="text-xs font-bold text-slate-800 block">Seguridad y Privacidad</span>
+                  <span className="text-[10px] text-slate-400 font-medium">
+                    {biometricLock
+                      ? bioConfig?.biometricEnabled && bioConfig?.pinHash
+                        ? 'Huella digital y PIN activos'
+                        : bioConfig?.biometricEnabled
+                        ? 'Ingreso con huella activo'
+                        : 'PIN de acceso local activo'
+                      : 'Bloqueo de acceso local'}
+                  </span>
+                </div>
               </div>
-              <div>
-                <span className="text-xs font-bold text-slate-800 block">Seguridad y Privacidad</span>
-                <span className="text-[10px] text-slate-400 font-medium">Bloqueo de acceso local</span>
-              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={biometricLock}
+                  onChange={() => {
+                    if (biometricLock) {
+                      disableBiometricLock();
+                      setBioConfig(null);
+                      onSecurityConfigChange?.(null);
+                      if (onShowToast) onShowToast('Bloqueo de acceso local desactivado', 'info');
+                    } else {
+                      setIsBiometricModalOpen(true);
+                    }
+                  }}
+                  className="sr-only peer"
+                />
+                <div className="w-10 h-5.5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4.5 after:w-4.5 after:transition-all peer-checked:bg-emerald-600"></div>
+              </label>
             </div>
-            <label className="relative inline-flex items-center cursor-pointer">
-              <input
-                type="checkbox"
-                checked={biometricLock}
-                onChange={() => {
-                  setBiometricLock(!biometricLock);
-                  if (onShowToast) onShowToast(biometricLock ? 'Bloqueo desactivado' : 'Bloqueo biométrico simulado activado', 'info');
-                }}
-                className="sr-only peer"
-              />
-              <div className="w-10 h-5.5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4.5 after:w-4.5 after:transition-all peer-checked:bg-emerald-600"></div>
-            </label>
+
+            {biometricLock && (
+              <div className="flex items-center justify-between gap-2 pl-12">
+                <button
+                  type="button"
+                  onClick={() => setIsBiometricModalOpen(true)}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[10px] font-bold transition-colors cursor-pointer"
+                >
+                  Configurar huella / PIN
+                </button>
+                {onLockApp && (
+                  <button
+                    type="button"
+                    onClick={onLockApp}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <Lock className="w-3 h-3" />
+                    <span>Bloquear ahora</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Appearance / Dark Mode */}
@@ -403,6 +459,27 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </div>
         </div>
       )}
+
+      {/* Biometric / PIN Setup Modal */}
+      <BiometricSetupModal
+        isOpen={isBiometricModalOpen}
+        onClose={() => setIsBiometricModalOpen(false)}
+        userEmail={userAccount?.email || 'usuario@gastoar.com'}
+        userName={userAccount?.name || profile.user1Name || 'Usuario'}
+        userId={userAccount?.id}
+        onSaved={(cfg) => {
+          setBioConfig(cfg);
+          onSecurityConfigChange?.(cfg);
+          if (onShowToast) {
+            onShowToast(
+              cfg.biometricEnabled
+                ? '¡Ingreso con huella activado correctamente!'
+                : '¡Bloqueo con PIN local activado!',
+              'success',
+            );
+          }
+        }}
+      />
     </div>
   );
 };
