@@ -490,8 +490,8 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
 
       // Also record transaction so it is reflected in balances
       onAddTransaction({
-        concepto: editConcepto || `Aporte a meta "${targetGoal.nombre}"`,
-        descripcion: transcript ? `Dictado por voz: "${transcript}"` : `Aporte a fondo de ahorro "${targetGoal.nombre}"`,
+        concepto: editConcepto.trim() || `Aporte a meta "${targetGoal.nombre}"`,
+        descripcion: `Aporte a fondo de ahorro "${targetGoal.nombre}"`,
         monto: editMonto,
         moneda: profile.currency || 'ARS',
         categoria: 'Ahorro',
@@ -523,7 +523,7 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
     if (editTipoOperacion === 'ingreso') {
       onAddTransaction({
         concepto: editConcepto.trim() || 'Ingreso por Voz',
-        descripcion: transcript ? `Dictado por voz: "${transcript}"` : 'Ingreso registrado por voz',
+        descripcion: editSubcategoria || 'Ingreso registrado por voz',
         monto: editMonto,
         moneda: profile.currency || 'ARS',
         categoria: 'Ingresos',
@@ -569,7 +569,7 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
 
     onAddTransaction({
       concepto: cleanConcepto || 'Gasto por Voz',
-      descripcion: transcript ? `Dictado por voz: "${transcript}"` : 'Registro rápido por voz',
+      descripcion: (editSubcategoria && editSubcategoria !== 'General' ? editSubcategoria : editCategoria) || 'Registro rápido por voz',
       monto: editMonto,
       moneda: profile.currency || 'ARS',
       categoria: editCategoria || 'Alimentación & Bebidas',

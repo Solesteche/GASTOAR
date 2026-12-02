@@ -362,7 +362,17 @@ export const RecentMovementsModal: React.FC<RecentMovementsModalProps> = ({
 
                         <div className="min-w-0">
                           <p className="text-xs sm:text-sm font-bold text-slate-800 dark:text-white truncate group-hover:text-[#7928CA] dark:group-hover:text-purple-300 transition-colors">
-                            {tx.concepto || tx.descripcion || 'Movimiento'}
+                            {(() => {
+                              const rawConcept = (tx.concepto || '').trim();
+                              const rawDesc = (tx.descripcion || '').trim();
+                              const isVoicePrefix = (val: string) =>
+                                !val || /^dictado por voz\b/i.test(val) || /^registro (rápido )?por voz\b/i.test(val);
+                              if (!isVoicePrefix(rawConcept)) return rawConcept;
+                              return (tx.subcategoria && tx.subcategoria !== 'General' ? tx.subcategoria : '') ||
+                                tx.categoria ||
+                                (!isVoicePrefix(rawDesc) ? rawDesc : '') ||
+                                'Movimiento';
+                            })()}
                           </p>
                           <div className="flex items-center gap-1.5 mt-0.5 text-[10px] sm:text-[11px] text-slate-400 dark:text-slate-500">
                             <span>{formatDate(tx.fecha)}</span>

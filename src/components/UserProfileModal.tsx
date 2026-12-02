@@ -18,13 +18,14 @@ interface UserProfileModalProps {
   onToggleDarkMode?: () => void;
   onUpdateProfile?: (newProfile: Partial<CoupleProfile>) => void;
   onUpdateAccount?: (updated: Partial<UserAccount>) => void;
+  onUpdateSubscription?: (id: string, updates: Partial<UserSubscription>) => void;
   onJoinAccount?: (code: string) => void;
   onApplyDiscountCode?: (code: string) => void;
   onLinkCoupleCode?: (code: string) => void;
   onOpenSubscriptionsTab?: () => void;
   onOpenCloudSync?: () => void;
   onLogout: () => void;
-  onSelectPlanPayment?: (plan: any, cycle: any) => void;
+  onSelectPlanPayment?: (plan: any, cycle: any, paymentMethod?: string) => void;
   onShowToast?: (msg: string, type: 'success' | 'error' | 'info') => void;
   onNavigateToTab?: (tab: string) => void;
   onRestartTour?: () => void;
@@ -38,9 +39,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   activeSubscription,
   currentSubscription,
   onUpdateProfile,
+  onUpdateAccount,
+  onUpdateSubscription,
   onOpenSubscriptionsTab,
   onOpenCloudSync,
   onLogout,
+  onSelectPlanPayment,
   onShowToast,
   onNavigateToTab,
   onRestartTour,
@@ -76,6 +80,9 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             profile={profile}
             subscription={subscription}
             onUpdateProfile={onUpdateProfile}
+            onUpdateAccount={onUpdateAccount}
+            onUpdateSubscription={onUpdateSubscription}
+            onSelectPlanPayment={onSelectPlanPayment}
             onNavigateToTab={(tab) => {
               onClose();
               if (onNavigateToTab) {

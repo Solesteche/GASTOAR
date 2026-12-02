@@ -1406,7 +1406,7 @@ export default function App() {
     showToast('Registro de suscripción eliminado', 'info');
   };
 
-  const handleSelectPlanPayment = (plan: SubscriptionPlan, cycle: BillingCycle) => {
+  const handleSelectPlanPayment = (plan: SubscriptionPlan, cycle: BillingCycle, paymentMethod = 'Mercado Pago') => {
     const todayStr = new Date().toISOString().split('T')[0];
     const nextDate = new Date();
     if (cycle === 'annual') {
@@ -1426,6 +1426,7 @@ export default function App() {
         planName: plan.name,
         billingCycle: cycle,
         pricePaid: price,
+        paymentMethod,
         status: 'active',
         lastPaymentDate: todayStr,
         nextRenewalDate: nextDate.toISOString().split('T')[0],
@@ -1444,7 +1445,7 @@ export default function App() {
         billingCycle: cycle,
         pricePaid: price,
         currency: 'ARS',
-        paymentMethod: 'Mercado Pago',
+        paymentMethod,
         mercadopagoPaymentId: newPaymentId,
         startDate: todayStr,
         lastPaymentDate: todayStr,
@@ -1454,7 +1455,11 @@ export default function App() {
       });
     }
 
-    showToast(`¡Plan ${plan.name} activado con éxito vía Mercado Pago!`, 'success');
+    if (currentUserAccount) {
+      handleUpdateAccount({ selectedPlanId: plan.id });
+    }
+
+    showToast(`¡Plan ${plan.name} activado con éxito vía ${paymentMethod}!`, 'success');
   };
 
   const toggleSidebarPin = () => {
@@ -3172,6 +3177,8 @@ export default function App() {
                   showToast('Perfil actualizado con éxito', 'success');
                 }}
                 onUpdateAccount={handleUpdateAccount}
+                onUpdateSubscription={handleUpdateSubscription}
+                onSelectPlanPayment={handleSelectPlanPayment}
                 onNavigateToTab={(tab) => {
                   if (tab === 'admin' || tab === 'admin_subscriptions') {
                     if (!isAdmin) {
@@ -3401,6 +3408,7 @@ export default function App() {
           showToast('Perfil actualizado con éxito', 'success');
         }}
         onUpdateAccount={handleUpdateAccount}
+        onUpdateSubscription={handleUpdateSubscription}
         onApplyDiscountCode={handleApplyDiscountCode}
         onLinkCoupleCode={handleLinkCoupleCode}
         onOpenSubscriptionsTab={() => {

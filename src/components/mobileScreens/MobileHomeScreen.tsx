@@ -242,7 +242,14 @@ export const MobileHomeScreen: React.FC<MobileHomeScreenProps> = ({
                       </div>
                       <div className="truncate">
                         <p className="text-xs font-bold text-slate-900 truncate">
-                          {tx.concepto || tx.descripcion || tx.categoria}
+                          {(() => {
+                            const rawConcept = (tx.concepto || '').trim();
+                            const rawDesc = (tx.descripcion || '').trim();
+                            const isVoicePrefix = (val: string) =>
+                              !val || /^dictado por voz\b/i.test(val) || /^registro (rápido )?por voz\b/i.test(val);
+                            if (!isVoicePrefix(rawConcept)) return rawConcept;
+                            return tx.categoria || (!isVoicePrefix(rawDesc) ? rawDesc : '') || 'Movimiento';
+                          })()}
                         </p>
                         <p className="text-[10px] text-slate-400 font-medium">
                           {tx.fecha} · {tx.categoria}

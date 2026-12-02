@@ -245,16 +245,16 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
-          {/* Voice Expense Button with Smart AI Categorization (Icon only on mobile & PC) */}
+          {/* Voice Expense Button with Smart AI Categorization (Desktop/Tablet only; mobile has bottom bar mic) */}
           {onOpenAiModal && (
             <button
               type="button"
               onClick={onOpenAiModal}
               title="Gasto por voz con IA"
               aria-label="Gasto por voz con IA"
-              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-purple-50 hover:bg-purple-100 text-[#7928CA] transition-all flex items-center justify-center border border-purple-200/80 cursor-pointer shadow-2xs active:scale-95 group"
+              className="hidden md:flex w-10 h-10 rounded-xl bg-purple-50 hover:bg-purple-100 text-[#7928CA] transition-all items-center justify-center border border-purple-200/80 cursor-pointer shadow-2xs active:scale-95 group"
             >
-              <Mic className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-[#7928CA] group-hover:scale-110 transition-transform" />
+              <Mic className="w-4.5 h-4.5 text-[#7928CA] group-hover:scale-110 transition-transform" />
             </button>
           )}
 
@@ -339,15 +339,15 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           )}
 
-          {/* User Account Avatar (Initial) - Opens UserProfileModal (Req 12) */}
+          {/* User Account Avatar (Initial) - Desktop/Tablet only (mobile accesses profile via Menú) */}
           {profile && (
             <button
               type="button"
               onClick={onOpenProfileModal}
               title={`Mi Cuenta & Perfil: ${currentUserName} (Tocar para ver cuenta, contraseña, plan y ajustes)`}
-              className="relative p-0.5 rounded-full hover:ring-2 hover:ring-purple-400 transition-all cursor-pointer group"
+              className="hidden md:flex relative p-0.5 rounded-full hover:ring-2 hover:ring-purple-400 transition-all cursor-pointer group"
             >
-              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-gradient-to-tr from-[#7928CA] to-[#F95420] text-white font-black text-xs flex items-center justify-center shadow-xs border border-white group-hover:scale-105 transition-transform">
+              <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-[#7928CA] to-[#F95420] text-white font-black text-xs flex items-center justify-center shadow-xs border border-white group-hover:scale-105 transition-transform">
                 {currentUserName.charAt(0).toUpperCase()}
               </div>
             </button>

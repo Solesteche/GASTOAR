@@ -591,9 +591,21 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           ? '🍿'
           : '💸';
 
+        const rawConcept = (t.concepto || '').trim();
+        const rawDesc = (t.descripcion || '').trim();
+        const isVoicePrefix = (val: string) =>
+          !val || /^dictado por voz\b/i.test(val) || /^registro (rápido )?por voz\b/i.test(val);
+
+        const title = !isVoicePrefix(rawConcept)
+          ? rawConcept
+          : (t.subcategoria && t.subcategoria !== 'General' ? t.subcategoria : '') ||
+            t.categoria ||
+            (!isVoicePrefix(rawDesc) ? rawDesc : '') ||
+            'Gasto';
+
         return {
           id: t.id,
-          title: t.concepto || t.descripcion || t.categoria || 'Gasto',
+          title,
           subtitle: `${t.fecha || 'Hoy'} · ${t.categoria || 'Varios'}`,
           amount: t.monto || 0,
           emoji: t.emoji || fallbackEmoji
