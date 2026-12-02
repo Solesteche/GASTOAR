@@ -39,6 +39,7 @@ import { formatCurrency } from '../utils/formatters';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { auth } from '../lib/firebase';
 import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import { parseDueAmount } from '../utils/vencimientosSync';
 
 export type AlertItemCategory = 'tarjeta' | 'alquiler' | 'expensas' | 'servicio' | 'impuesto' | 'otro';
 
@@ -71,6 +72,7 @@ interface ProCardAlertsModalProps {
   onShowToast?: (msg: string, type: 'success' | 'error' | 'info') => void;
   onUpgradePlan?: () => void;
   isProOrTrial?: boolean;
+  onSyncVencimientos?: (items: DueAlertItem[]) => void;
 }
 
 const DEFAULT_ALERT_ITEMS: DueAlertItem[] = [
@@ -195,6 +197,7 @@ export const ProCardAlertsModal: React.FC<ProCardAlertsModalProps> = ({
   onShowToast = (_msg: string, _type?: 'success' | 'error' | 'info') => {},
   onUpgradePlan,
   isProOrTrial = true,
+  onSyncVencimientos,
 }) => {
   const [items, setItems] = useState<DueAlertItem[]>(() => {
     try {
@@ -256,6 +259,7 @@ export const ProCardAlertsModal: React.FC<ProCardAlertsModalProps> = ({
     } catch (e) {
       console.error(e);
     }
+    onSyncVencimientos?.(updated);
   };
 
   const resetForm = () => {
@@ -310,7 +314,7 @@ export const ProCardAlertsModal: React.FC<ProCardAlertsModalProps> = ({
       return;
     }
 
-    const amt = formEstimatedAmount ? parseFloat(formEstimatedAmount.replace(/[^0-9.]/g, '')) : undefined;
+    const amt = parseDueAmount(formEstimatedAmount);
     const cleanDue = Math.min(31, Math.max(1, parseInt((formDueDay || '10').replace(/^0+(?=\d)/, ''), 10) || 10));
     const cleanClose = formCategory === 'tarjeta' ? Math.min(31, Math.max(1, parseInt((formCloseDay || '20').replace(/^0+(?=\d)/, ''), 10) || 20)) : undefined;
 

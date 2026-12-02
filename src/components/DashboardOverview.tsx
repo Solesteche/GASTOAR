@@ -527,7 +527,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           cat: v.cat || 'Servicios',
           dueText: daysLeft === 0 ? 'Vence hoy' : daysLeft === 1 ? 'Vence mañana' : (daysLeft < 0 ? `Vencido hace ${Math.abs(daysLeft)} días` : `Vence en ${daysLeft} días`),
           duePill,
-          amount: v.amount || 0,
+          amount: Number(v.amount) || 0,
           daysLeft,
           color: daysLeft <= 3 ? 'text-rose-500' : daysLeft <= 7 ? 'text-amber-500' : 'text-blue-500',
           bg: daysLeft <= 3 ? 'bg-amber-100 text-amber-700' : daysLeft <= 7 ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700'
@@ -551,6 +551,17 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
     return [];
   }, [vencimientos, isDemoMode]);
+
+  const totalUpcomingBillsAmount = useMemo(() => {
+    const unpaidReal = (vencimientos || []).filter(v => !v.isPaid);
+    if (unpaidReal.length > 0) {
+      return unpaidReal.reduce((acc, v) => acc + (Number(v.amount) || 0), 0);
+    }
+    if (isDemoMode) {
+      return upcomingBills.reduce((acc, b) => acc + (Number(b.amount) || 0), 0);
+    }
+    return 0;
+  }, [vencimientos, upcomingBills, isDemoMode]);
 
   // Distribución de gastos (Pie Data)
   const categoryPieData = useMemo(() => {
@@ -1203,20 +1214,25 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       {/* 6. PRÓXIMOS VENCIMIENTOS (ALTURA REDUCIDA)                          */}
       {/* ═══════════════════════════════════════════════════════════════════ */}
       <div className="bg-[#FFFFFF] rounded-2xl sm:rounded-3xl px-3 py-2 sm:px-4 sm:py-2.5 border border-[#E9E4F2] shadow-xs transition-all">
-        <div className="flex items-center justify-between mb-1.5">
-          <div className="flex items-center gap-1.5">
-            <div className="w-5.5 h-5.5 rounded-md bg-[#F7F3FC] text-[#6A35E1] flex items-center justify-center text-xs">
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <div className="w-5.5 h-5.5 rounded-md bg-[#F7F3FC] text-[#6A35E1] flex items-center justify-center text-xs shrink-0">
               📅
             </div>
-            <h3 className="text-xs sm:text-[13px] font-black text-[#29344D] tracking-tight">
+            <h3 className="text-xs sm:text-[13px] font-black text-[#29344D] tracking-tight truncate">
               Próximos vencimientos
             </h3>
+            {upcomingBills.length > 0 && (
+              <span className="px-2 py-0.5 rounded-md bg-[#F7F3FC] border border-[#E9E4F2] text-[10px] font-black text-[#6A35E1] tabular-nums shrink-0">
+                {isBalanceHidden ? '$ •••••' : `$ ${totalUpcomingBillsAmount.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`}
+              </span>
+            )}
           </div>
           {onNavigateTab && (
             <button
               type="button"
               onClick={() => onNavigateTab('card_alerts')}
-              className="text-[11px] font-semibold text-[#F95420] hover:text-[#D84315] hover:underline cursor-pointer flex items-center gap-0.5"
+              className="text-[11px] font-semibold text-[#F95420] hover:text-[#D84315] hover:underline cursor-pointer flex items-center gap-0.5 shrink-0"
             >
               <span>Ver todos</span>
               <span>→</span>
@@ -1263,7 +1279,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 {/* Right: Amount & Date Pill */}
                 <div className="flex items-center gap-2 flex-shrink-0">
                   <span className="text-xs sm:text-[13px] font-black text-[#29344D] tabular-nums">
-                    {isBalanceHidden ? "$ •••••" : `$ ${bill.amount.toLocaleString('es-AR')}`}
+                    {isBalanceHidden ? "$ •••••" : `$ ${bill.amount.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`}
                   </span>
                   <span className="px-1.5 py-0.2 rounded-md bg-[#F7F3FC] text-[#6A35E1] border border-[#E9E4F2] text-[9px] sm:text-[10px] font-bold tracking-tight">
                     {bill.duePill}

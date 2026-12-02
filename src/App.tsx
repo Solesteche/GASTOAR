@@ -146,6 +146,10 @@ import {
   recordAppHiddenTimestamp,
   shouldAutoLockAfterBackground,
 } from './utils/biometricAuth';
+import {
+  dueAlertItemsToVencimientos,
+  loadSavedDueAlertItems,
+} from './utils/vencimientosSync';
 import { 
   OnboardingWelcomeModal, 
   OnboardingSpotlightTour 
@@ -758,6 +762,10 @@ export default function App() {
     // En cuentas reales de usuario, los vencimientos jamás deben venir precargados
     const demoVencimientoIds = new Set(['v1', 'v2', 'v3', 'v4', 'v5']);
     if (!isDemo) {
+      const savedAlerts = loadSavedDueAlertItems(false);
+      if (savedAlerts.length > 0) {
+        return dueAlertItemsToVencimientos(savedAlerts);
+      }
       if (Array.isArray(saved)) {
         return saved.filter(v => v && !demoVencimientoIds.has(v.id));
       }
@@ -1250,11 +1258,17 @@ export default function App() {
         );
 
         if ('vencimientos' in data) {
-          setVencimientos(
-            Array.isArray(data.vencimientos)
-              ? data.vencimientos as Vencimiento[]
-              : [],
-          );
+          const remoteVencs = Array.isArray(data.vencimientos)
+            ? (data.vencimientos as Vencimiento[])
+            : [];
+          if (remoteVencs.length > 0) {
+            setVencimientos(remoteVencs);
+          } else {
+            const localAlerts = loadSavedDueAlertItems(false);
+            setVencimientos(
+              localAlerts.length > 0 ? dueAlertItemsToVencimientos(localAlerts) : [],
+            );
+          }
         }
 
         if (Array.isArray((data as any).wallets) && (data as any).wallets.length > 0) {
@@ -2960,9 +2974,13 @@ export default function App() {
             <AlertsSection
               profile={profile}
               transactions={activeTransactions}
+              syncedVencimientos={vencimientos}
               isDemoMode={isDemoMode}
               onShowToast={showToast}
               onSaveTransaction={handleSaveTransaction}
+              onSyncVencimientos={(nextItems) => {
+                setVencimientos(dueAlertItemsToVencimientos(nextItems));
+              }}
               onOpenTransactionModal={() => {
                 setEditingTransaction(null);
                 setInitialIsCuotas(false);
@@ -3562,6 +3580,9 @@ export default function App() {
         onUpgradePlan={() => { setIsCardAlertsModalOpen(false); setActiveTab('subscriptions'); }}
         onShowToast={showToast}
         isProOrTrial={activeUserSub ? (activeUserSub.status === 'active' || activeUserSub.status === 'trial') : true}
+        onSyncVencimientos={(nextItems) => {
+          setVencimientos(dueAlertItemsToVencimientos(nextItems as any));
+        }}
       />
 
       {/* Financial Health Diagnosis Modal */}

@@ -5,7 +5,7 @@ import {
   CreditCard, Download, Droplets, Edit3, ExternalLink, FileText, Flame, HeartPulse, History, Home, Landmark,
   Layers, LayoutGrid, MoreHorizontal, Plus, Search, SlidersHorizontal, Trash2, Tv, Wifi, X, Zap, Volume2, AlertTriangle, Sparkles, Star
 } from 'lucide-react';
-import { CoupleProfile, Transaction } from '../types';
+import { CoupleProfile, Transaction, Vencimiento } from '../types';
 import { formatCurrency } from '../utils/formatters';
 import {
   checkAndNotifyVencimientos,
@@ -19,6 +19,7 @@ import { CalendarExportModal } from './CalendarExportModal';
 import { GoogleCalendarSyncModal } from './GoogleCalendarSyncModal';
 import { AppleCalendarSyncModal } from './AppleCalendarSyncModal';
 import { generateVencimientosICS, downloadICS, openInAppleCalendar, isIOS } from '../utils/icsExport';
+import { parseDueAmount, vencimientoToDueAlertItem } from '../utils/vencimientosSync';
 
 export type AlertItemCategory = 'tarjeta' | 'alquiler' | 'expensas' | 'servicio' | 'impuesto' | 'suscripcion' | 'salud' | 'otro';
 
@@ -46,10 +47,12 @@ export interface DueAlertItem {
 interface AlertsSectionProps {
   profile: CoupleProfile;
   transactions?: Transaction[];
+  syncedVencimientos?: Vencimiento[];
   isDemoMode?: boolean;
   isPro?: boolean;
   onShowToast: (msg: string, type: 'success' | 'error' | 'info') => void;
   onSaveTransaction?: (txData: Partial<Transaction>) => void;
+  onSyncVencimientos?: (items: DueAlertItem[]) => void;
   onOpenTransactionModal?: () => void;
   onOpenCalendarModal?: () => void;
   onOpenCashFlow?: () => void;
@@ -93,10 +96,12 @@ const CATEGORY_META: Record<AlertItemCategory, { label: string; Icon: React.Elem
 export const AlertsSection: React.FC<AlertsSectionProps> = ({
   profile,
   transactions,
+  syncedVencimientos,
   isDemoMode = false,
   isPro = false,
   onShowToast,
   onSaveTransaction,
+  onSyncVencimientos,
   onOpenTransactionModal,
   onOpenCalendarModal,
   onOpenCashFlow,
@@ -107,15 +112,17 @@ export const AlertsSection: React.FC<AlertsSectionProps> = ({
       if (saved !== null) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          if (!isDemoMode) {
-            // Usuario real: filtrar estrictamente cualquier residuo de items de demo
-            return parsed.filter((it: DueAlertItem) => it && it.id && !DEMO_ITEM_IDS.includes(it.id));
-          }
-          return parsed;
+          const filtered = !isDemoMode
+            ? parsed.filter((it: DueAlertItem) => it && it.id && !DEMO_ITEM_IDS.includes(it.id))
+            : parsed;
+          if (filtered.length > 0) return filtered;
         }
       }
     } catch (e) {
       console.error(e);
+    }
+    if (!isDemoMode && Array.isArray(syncedVencimientos) && syncedVencimientos.length > 0) {
+      return syncedVencimientos.map(vencimientoToDueAlertItem);
     }
     // Solo ofrecer datos de demo si el modo demo está explícitamente activo
     return isDemoMode ? DEFAULT_ALERT_ITEMS : [];
@@ -258,7 +265,10 @@ export const AlertsSection: React.FC<AlertsSectionProps> = ({
 
   const saveItems = (updated: DueAlertItem[]) => {
     setItems(updated);
-    localStorage.setItem('gastoar_vencimientos_alerts_v5', JSON.stringify(updated));
+    try {
+      localStorage.setItem('gastoar_vencimientos_alerts_v5', JSON.stringify(updated));
+    } catch {}
+    onSyncVencimientos?.(updated);
   };
 
   const openCreate = (day?: number) => {
@@ -325,7 +335,7 @@ export const AlertsSection: React.FC<AlertsSectionProps> = ({
     }
     const due = Math.min(31, Math.max(1, Number(formDueDay) || 10));
     const close = formCloseDay ? Math.min(31, Math.max(1, Number(formCloseDay) || 20)) : undefined;
-    const amount = formEstimatedAmount ? Number(formEstimatedAmount.replace(/[^0-9.]/g, '')) : undefined;
+    const amount = parseDueAmount(formEstimatedAmount);
     const finalReminder = isCustomReminder
       ? Math.max(0, Math.min(30, Number(customReminderDays) || 0))
       : formReminderDue;
@@ -388,7 +398,7 @@ export const AlertsSection: React.FC<AlertsSectionProps> = ({
 
   const confirmMarkPaid = (recordInMovimientos: boolean) => {
     if (!promptPayItem) return;
-    const finalAmt = parseFloat(payAmountInput.replace(',', '.')) || promptPayItem.estimatedAmount || 0;
+    const finalAmt = parseDueAmount(payAmountInput) || promptPayItem.estimatedAmount || 0;
     saveItems(
       items.map((i) =>
         i.id === promptPayItem.id
@@ -1746,7 +1756,7 @@ export const AlertsSection: React.FC<AlertsSectionProps> = ({
                   <input
                     inputMode="decimal"
                     value={formEstimatedAmount}
-                    onChange={e => setFormEstimatedAmount(e.target.value.replace(/[^0-9.]/g, ''))}
+                    onChange={e => setFormEstimatedAmount(e.target.value.replace(/[^0-9.,]/g, ''))}
                     placeholder="$ 0"
                     className="mt-1 w-full px-3 py-2.5 sm:py-3 rounded-xl border border-slate-200 text-sm outline-none focus:border-orange-300"
                   />
