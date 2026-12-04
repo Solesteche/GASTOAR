@@ -92,7 +92,6 @@ export const MobileRegisterScreen: React.FC<MobileRegisterScreenProps> = ({
         accountType,
         partnerName: accountType === 'pareja' ? partnerName.trim() : undefined,
         currency: 'ARS',
-        accountCode: 'COMPARTIDA-' + Math.floor(1000 + Math.random() * 9000),
         selectedPlanId: accountType === 'pareja' ? 'pareja' : 'individual',
       });
 
@@ -245,6 +244,25 @@ export const MobileRegisterScreen: React.FC<MobileRegisterScreenProps> = ({
                   className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#7928CA] focus:ring-2 focus:ring-purple-100 outline-none transition-all"
                 />
               </div>
+            </div>
+          </div>
+
+          {/* Phone / WhatsApp */}
+          <div className="space-y-1">
+            <label className="text-xs font-bold text-slate-700 block">
+              Teléfono / WhatsApp
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                <Phone className="w-4 h-4" />
+              </div>
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+54 9 11 1234-5678"
+                className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#7928CA] focus:ring-2 focus:ring-purple-100 outline-none transition-all"
+              />
             </div>
           </div>
 

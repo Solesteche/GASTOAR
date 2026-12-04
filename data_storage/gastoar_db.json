@@ -726,20 +726,20 @@
       "userName": "Test User",
       "accountCode": "VERCEL-1234",
       "planId": "individual",
-      "planName": "Plan Individual",
+      "planName": "Plan Personal",
       "status": "trial",
       "billingCycle": "monthly",
       "pricePaid": 0,
       "currency": "ARS",
       "paymentMethod": "Mercado Pago (Prueba 15 Días)",
-      "startDate": "2026-10-07",
-      "lastPaymentDate": "2026-10-07",
-      "nextRenewalDate": "2026-11-06",
-      "trialEndsDate": "2026-11-06",
+      "startDate": "2026-12-04",
+      "lastPaymentDate": "2026-12-04",
+      "nextRenewalDate": "2026-12-19",
+      "trialEndsDate": "2026-12-19",
       "trialDaysGranted": 15,
       "autoRenew": true,
-      "createdAt": 1791401929310,
-      "notes": "Cuenta de prueba restablecida con 15 días. | Prórroga de +15 días otorgada el 7/10/2026"
+      "createdAt": 1796414108138,
+      "notes": "Cuenta de prueba restablecida con 15 días."
     }
   }
 }

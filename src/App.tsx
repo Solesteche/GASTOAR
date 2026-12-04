@@ -220,6 +220,12 @@ import {
   isDateInRange 
 } from './utils/formatters';
 import { recordLearnedPreference } from './utils/learnedPreferences';
+import {
+  generateUniqueLocalCode,
+  isPlaceholderAccountCode,
+  normalizeAccountCode,
+  requestUniqueAccountCode,
+} from './utils/accountCode';
 
 
 /**
@@ -356,6 +362,15 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (user) {
+        // Hold transition if AuthLandingPage is in the middle of email verification for this new registration
+        try {
+          const pendingEmail = sessionStorage.getItem('gastoar_pending_reg_email');
+          if (pendingEmail && user.email && pendingEmail === user.email.toLowerCase()) {
+            setIsAuthLoading(false);
+            return;
+          }
+        } catch {}
+
         setIsAuthenticated(true);
         localStorage.setItem('control_gastos_is_authenticated', 'true');
 
@@ -370,35 +385,137 @@ export default function App() {
         });
 
         try {
-          const profileFromDb = await getUserProfileFromFirestore(user.uid);
-          if (profileFromDb) {
-            if (profileFromDb.accountCode && (profileFromDb.accountCode.startsWith('PAREJA-') || profileFromDb.accountCode.startsWith('PAIR-'))) {
-              profileFromDb.accountCode = profileFromDb.accountCode.replace(/^(PAREJA|PAIR)-/, 'COMPARTIDA-');
+          let profileFromDb: UserAccount | null = null;
+          try {
+            profileFromDb = await getUserProfileFromFirestore(user.uid);
+          } catch (fsErr) {
+            console.warn('Firestore getUserProfile failed, checking server/draft fallback:', fsErr);
+          }
+
+          const userEmail = (user.email || '').trim().toLowerCase();
+
+          let pendingDraft: Partial<UserAccount> | null = null;
+          try {
+            const draftRaw = localStorage.getItem('gastoar_pending_reg_draft_v1');
+            if (draftRaw) {
+              const parsedDraft = JSON.parse(draftRaw);
+              if (parsedDraft?.email && String(parsedDraft.email).trim().toLowerCase() === userEmail) {
+                pendingDraft = parsedDraft;
+              }
             }
-            setCurrentUserAccount(profileFromDb);
-            localStorage.setItem('control_gastos_account_v1', JSON.stringify(profileFromDb));
+          } catch {}
+
+          // Fallback lookup from Express server DB if Firestore profile is missing, incomplete, or had placeholder code
+          let serverAcc: UserAccount | null = null;
+          if (
+            !profileFromDb ||
+            isPlaceholderAccountCode(profileFromDb.accountCode, profileFromDb.email) ||
+            (!profileFromDb.lastName && !profileFromDb.phone && !profileFromDb.partnerName)
+          ) {
+            try {
+              if (userEmail) {
+                const srvRes = await fetch(`/api/sync/load?email=${encodeURIComponent(userEmail)}`);
+                if (srvRes.ok) {
+                  const ct = srvRes.headers.get('content-type') || '';
+                  if (ct.includes('application/json')) {
+                    const srvJson = await srvRes.json();
+                    if (srvJson?.account) serverAcc = srvJson.account as UserAccount;
+                  }
+                }
+              }
+            } catch {}
+          }
+
+          if (profileFromDb || serverAcc || pendingDraft) {
+            const mergedBase: Partial<UserAccount> = {
+              ...(serverAcc || {}),
+              ...(profileFromDb || {}),
+              ...(pendingDraft || {}),
+            };
+            let resolvedCode = normalizeAccountCode(mergedBase.accountCode);
+            let needsRepair = !profileFromDb || Boolean(pendingDraft);
+            if (isPlaceholderAccountCode(resolvedCode, mergedBase.email || userEmail)) {
+              resolvedCode = await requestUniqueAccountCode();
+              needsRepair = true;
+            }
+            const resolvedName =
+              (pendingDraft?.name || profileFromDb?.name || serverAcc?.name || user.displayName || '').trim() ||
+              (userEmail ? userEmail.split('@')[0] : 'Usuario');
+            const hydrated: UserAccount = {
+              ...(mergedBase as UserAccount),
+              id: user.uid,
+              email: (mergedBase.email || user.email || '').trim().toLowerCase(),
+              name: resolvedName,
+              lastName: pendingDraft?.lastName || profileFromDb?.lastName || serverAcc?.lastName || undefined,
+              phone: pendingDraft?.phone || profileFromDb?.phone || serverAcc?.phone || undefined,
+              partnerName: pendingDraft?.partnerName || profileFromDb?.partnerName || serverAcc?.partnerName || undefined,
+              accountCode: resolvedCode,
+              accountType:
+                pendingDraft?.accountType ||
+                profileFromDb?.accountType ||
+                serverAcc?.accountType ||
+                'individual',
+              selectedPlanId:
+                pendingDraft?.selectedPlanId ||
+                profileFromDb?.selectedPlanId ||
+                serverAcc?.selectedPlanId ||
+                ((pendingDraft?.accountType || profileFromDb?.accountType || serverAcc?.accountType) === 'pareja'
+                  ? 'pareja'
+                  : 'individual'),
+              currency: mergedBase.currency || 'ARS',
+              createdAt: mergedBase.createdAt || Date.now(),
+              updatedAt: Date.now(),
+            };
+            if (needsRepair) {
+              syncUserProfileToFirestore(user.uid, hydrated).catch(() => {});
+              fetch('/api/auth/update-account', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  email: hydrated.email,
+                  updates: {
+                    name: hydrated.name,
+                    lastName: hydrated.lastName,
+                    phone: hydrated.phone,
+                    partnerName: hydrated.partnerName,
+                    accountCode: resolvedCode,
+                    accountType: hydrated.accountType,
+                    selectedPlanId: hydrated.selectedPlanId,
+                    currency: hydrated.currency,
+                  },
+                }),
+              }).catch(() => {});
+            }
+            if (pendingDraft) {
+              try { localStorage.removeItem('gastoar_pending_reg_draft_v1'); } catch {}
+            }
+            setCurrentUserAccount(hydrated);
+            localStorage.setItem('control_gastos_account_v1', JSON.stringify(hydrated));
             setProfile(prev => ({
               ...prev,
-              user1Name: profileFromDb.name || user.displayName || prev.user1Name,
-              user2Name: profileFromDb.partnerName || prev.user2Name,
-              accountCode: profileFromDb.accountCode || prev.accountCode,
+              user1Name: hydrated.name || prev.user1Name,
+              user2Name:
+                hydrated.partnerName ||
+                (hydrated.accountType === 'individual' ? 'Fondo Ahorro' : prev.user2Name),
+              accountCode: hydrated.accountCode || prev.accountCode,
+              currency: hydrated.currency || prev.currency,
+              defaultSplit: hydrated.accountType === 'individual' ? '100_user1' : prev.defaultSplit,
             }));
           } else {
-            // IMPORTANT: never inherit account fields from the previous local
-            // session here. This callback can run while a brand-new Firebase
-            // account is still being registered.
             const email = user.email || 'usuario@gastoar.com';
             const name = user.displayName || email.split('@')[0];
+            const uniqueCode = await requestUniqueAccountCode();
             const updated: UserAccount = {
               id: user.uid,
               email,
               name,
               accountType: 'individual',
               selectedPlanId: 'individual',
-              accountCode: 'COMPARTIDA-' + Math.floor(1000 + Math.random() * 9000),
+              accountCode: uniqueCode,
               currency: 'ARS',
               createdAt: Date.now(),
             };
+            syncUserProfileToFirestore(user.uid, updated).catch(() => {});
             setCurrentUserAccount(updated);
             localStorage.setItem('control_gastos_account_v1', JSON.stringify(updated));
             setProfile(prev => ({
@@ -409,6 +526,32 @@ export default function App() {
           }
         } catch (e) {
           console.warn('Error synchronizing Firebase user profile:', e);
+          const stored = getStoredAccount();
+          const email = user.email || stored?.email || 'usuario@gastoar.com';
+          const matchesUser =
+            stored &&
+            (stored.id === user.uid ||
+              (stored.email && stored.email.toLowerCase() === email.toLowerCase()));
+          const fallbackAcc: UserAccount = matchesUser
+            ? stored!
+            : {
+                id: user.uid,
+                email,
+                name: user.displayName || email.split('@')[0],
+                accountType: 'individual',
+                selectedPlanId: 'individual',
+                accountCode: generateUniqueLocalCode('COMPARTIDA'),
+                currency: 'ARS',
+                createdAt: Date.now(),
+              };
+          setCurrentUserAccount(fallbackAcc);
+          localStorage.setItem('control_gastos_account_v1', JSON.stringify(fallbackAcc));
+          setProfile(prev => ({
+            ...prev,
+            user1Name: fallbackAcc.name || prev.user1Name,
+            user2Name: fallbackAcc.partnerName || prev.user2Name,
+            accountCode: fallbackAcc.accountCode || prev.accountCode,
+          }));
         }
       } else {
         const isDemo = localStorage.getItem('control_gastos_is_demo') === 'true';
@@ -416,9 +559,6 @@ export default function App() {
         if (!isDemo && !isAdminStorage) {
           setIsAuthenticated(false);
           setCurrentUserAccount(null);
-          // Do not leave the previous account cached in localStorage.
-          // Otherwise the next Firebase session can be initialized with the
-          // previous user's identity before the new profile is available.
           localStorage.removeItem('control_gastos_is_authenticated');
           localStorage.removeItem('control_gastos_account_v1');
         }
@@ -649,29 +789,39 @@ export default function App() {
   const [profile, setProfile] = useState<CoupleProfile>(() => {
     const isDemo = localStorage.getItem('control_gastos_is_demo') === 'true';
     const ownerId = getStoredOwnerId();
+    const storedAcc = getStoredAccount();
+    const cleanFallback: CoupleProfile = isDemo
+      ? DEFAULT_COUPLE_PROFILE
+      : {
+          accountCode: normalizeAccountCode(storedAcc?.accountCode) || generateUniqueLocalCode('COMPARTIDA'),
+          user1Name: storedAcc?.name || 'Mi Usuario',
+          user2Name: storedAcc?.partnerName || 'Cuenta Compartida',
+          currentUser: 'user1',
+          currency: storedAcc?.currency || 'ARS',
+          defaultSplit: storedAcc?.accountType === 'individual' ? '100_user1' : '50_50',
+        };
     const saved = readScopedStorage<CoupleProfile>(
       'control_gastos_profile_v3',
       ownerId,
-      DEFAULT_COUPLE_PROFILE,
+      cleanFallback,
     );
     try {
-        const parsed = saved;
-        if (parsed?.accountCode && (parsed.accountCode.startsWith('PAREJA-') || parsed.accountCode.startsWith('PAIR-'))) {
-          parsed.accountCode = parsed.accountCode.replace(/^(PAREJA|PAIR)-/, 'COMPARTIDA-');
-        }
-        if (!isDemo && parsed?.user1Name === 'Sol' && parsed?.user2Name === 'Martín') {
-          return {
-            accountCode: parsed.accountCode || ('COMPARTIDA-' + Math.floor(1000 + Math.random() * 9000)),
-            user1Name: 'Mi Usuario',
-            user2Name: 'Cuenta Compartida',
-            currentUser: 'user1',
-            currency: 'ARS',
-            defaultSplit: '50_50',
-          };
-        }
-        return parsed;
+      const parsed = { ...saved };
+      const normalized = normalizeAccountCode(parsed?.accountCode);
+      if (!isDemo && isPlaceholderAccountCode(normalized, storedAcc?.email)) {
+        parsed.accountCode = cleanFallback.accountCode;
+      } else if (normalized) {
+        parsed.accountCode = normalized;
+      }
+      if (!isDemo && parsed?.user1Name === 'Sol' && parsed?.user2Name === 'Martín' && storedAcc?.email !== 'sol.martinez@gastoar.com') {
+        return {
+          ...cleanFallback,
+          accountCode: parsed.accountCode || cleanFallback.accountCode,
+        };
+      }
+      return parsed;
     } catch {}
-    return saved;
+    return cleanFallback;
   });
 
   const [settlementHistory, setSettlementHistory] = useState<SettlementRecord[]>(() => {
@@ -1122,21 +1272,20 @@ export default function App() {
     return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
   }, []);
 
-  // Auto-join Couple Room when opening an ?invite=COMPARTIDA-XXXX link
+  // Auto-join Couple Room when opening an ?invite=COMPARTIDA-... link
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || isDemoMode) return;
     const params = new URLSearchParams(location.search);
     const inviteCode = params.get('invite');
     if (inviteCode && inviteCode.trim()) {
-      const cleanInvite = inviteCode.trim().toUpperCase();
-      if (cleanInvite !== profile.accountCode) {
-        setProfile(prev => ({ ...prev, accountCode: cleanInvite }));
-        showToast(`¡Vinculado automáticamente a la sala ${cleanInvite}!`, 'success');
+      const cleanInvite = normalizeAccountCode(inviteCode);
+      if (cleanInvite && cleanInvite !== normalizeAccountCode(profile.accountCode)) {
+        handleJoinAccount(cleanInvite);
       }
       setActiveTab('couple_balance');
       navigate('/compartido', { replace: true });
     }
-  }, [isAuthenticated, location.search]);
+  }, [isAuthenticated, isDemoMode, location.search]);
 
   // Active user ID for Firebase Firestore partitioning
   const activeUserId = useMemo(() => {
@@ -1236,7 +1385,17 @@ export default function App() {
         );
 
         if (data.profile) {
-          setProfile(data.profile as CoupleProfile);
+          const remoteProf = data.profile as CoupleProfile;
+          const remoteCode = normalizeAccountCode(remoteProf.accountCode);
+          const safeCode =
+            isPlaceholderAccountCode(remoteCode, currentUserAccount?.email) &&
+            !isPlaceholderAccountCode(currentUserAccount?.accountCode, currentUserAccount?.email)
+              ? normalizeAccountCode(currentUserAccount?.accountCode)
+              : (remoteCode || normalizeAccountCode(currentUserAccount?.accountCode) || profile.accountCode);
+          setProfile({
+            ...remoteProf,
+            accountCode: safeCode,
+          });
         }
 
         setSettlementHistory(
@@ -1353,7 +1512,10 @@ export default function App() {
   }, [transactions, settlementHistory]);
 
   useEffect(() => {
-    if (!isAuthenticated || isDemoMode || !profile?.accountCode) return;
+    const cleanCode = normalizeAccountCode(profile?.accountCode);
+    if (!isAuthenticated || isDemoMode || !cleanCode || isPlaceholderAccountCode(cleanCode, currentUserAccount?.email)) {
+      return;
+    }
 
     let isCancelled = false;
     const syncCoupleRoom = async () => {
@@ -1362,10 +1524,13 @@ export default function App() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            accountCode: profile.accountCode,
+            accountCode: cleanCode,
             email: currentUserAccount?.email || '',
             userName:
               profile.currentUser === 'user2' ? profile.user2Name : profile.user1Name,
+            currentUserRole: profile.currentUser,
+            partnerName:
+              profile.currentUser === 'user2' ? profile.user1Name : profile.user2Name,
             sharedTransactions: sharedSyncRef.current.txs,
             settlementHistory: sharedSyncRef.current.settlements,
           }),
@@ -1374,14 +1539,23 @@ export default function App() {
         const json = await res.json();
         if (!json?.success || isCancelled) return;
 
-        const members: Array<{ email: string; name: string; lastSeen: number }> =
+        const members: Array<{ email: string; name: string; role?: 'user1' | 'user2'; lastSeen: number }> =
           Array.isArray(json.members) ? json.members : [];
         const myEmail = (currentUserAccount?.email || '').trim().toLowerCase();
         const otherMember = members.find(m => m.email && m.email !== myEmail);
         setPartnerConnected(Boolean(otherMember || members.length >= 2));
 
-        if (otherMember?.name && (profile.user2Name === 'Cuenta Compartida' || profile.user2Name === 'Fondo Ahorro')) {
-          setProfile(prev => ({ ...prev, user2Name: otherMember.name }));
+        const genericNames = new Set(['', 'Cuenta Compartida', 'Fondo Ahorro', 'Mi Pareja', 'Mi Usuario', 'Titular 1']);
+        if (profile.currentUser === 'user1') {
+          const remotePartnerName = otherMember?.name || json.user2Name;
+          if (remotePartnerName && !genericNames.has(remotePartnerName) && genericNames.has(profile.user2Name)) {
+            setProfile(prev => ({ ...prev, user2Name: remotePartnerName }));
+          }
+        } else {
+          const remoteOwnerName = otherMember?.name || json.user1Name;
+          if (remoteOwnerName && !genericNames.has(remoteOwnerName) && genericNames.has(profile.user1Name)) {
+            setProfile(prev => ({ ...prev, user1Name: remoteOwnerName }));
+          }
         }
 
         if (Array.isArray(json.sharedTransactions)) {
@@ -1400,6 +1574,13 @@ export default function App() {
               } else if (remoteTx.deletedAt && !localTx.deletedAt) {
                 sharedMap.set(remoteTx.id, { ...localTx, deletedAt: remoteTx.deletedAt });
                 changed = true;
+              } else {
+                const localTs = Number(localTx.updatedAt || localTx.createdAt || 0);
+                const remoteTs = Number(remoteTx.updatedAt || remoteTx.createdAt || 0);
+                if (remoteTs > localTs) {
+                  sharedMap.set(remoteTx.id, { ...localTx, ...remoteTx });
+                  changed = true;
+                }
               }
             }
             if (!changed) return prev;
@@ -1429,12 +1610,12 @@ export default function App() {
     };
 
     syncCoupleRoom();
-    const intervalId = window.setInterval(syncCoupleRoom, 15000);
+    const intervalId = window.setInterval(syncCoupleRoom, 12000);
     return () => {
       isCancelled = true;
       window.clearInterval(intervalId);
     };
-  }, [isAuthenticated, isDemoMode, profile.accountCode, currentUserAccount?.email]);
+  }, [isAuthenticated, isDemoMode, profile.accountCode, profile.currentUser, profile.user1Name, profile.user2Name, currentUserAccount?.email]);
 
   // Subscription Handlers
   const handleUpdateSubscription = (id: string, updates: Partial<UserSubscription>) => {
@@ -1590,14 +1771,15 @@ export default function App() {
     if (txData.id) {
       // Edit existing transaction
       const existing = transactions.find(t => t.id === txData.id);
-      savedTx = { ...existing, ...txData } as Transaction;
+      savedTx = { ...existing, ...txData, updatedAt: Date.now() } as Transaction;
       setTransactions(prev => prev.map(t => (t.id === txData.id ? savedTx : t)));
       showToast(txData.tipoTransaccion === 'ingreso' ? 'Ingreso actualizado correctamente' : 'Gasto actualizado correctamente', 'success');
     } else {
       // Create new transaction
       const isIncome = txData.tipoTransaccion === 'ingreso';
+      const nowMs = Date.now();
       const newTx: Transaction = {
-        id: Date.now().toString() + '-' + Math.random().toString(36).slice(2, 6),
+        id: nowMs.toString() + '-' + Math.random().toString(36).slice(2, 6),
         concepto: txData.concepto || (isIncome ? 'Nuevo Ingreso' : 'Nuevo Gasto'),
         descripcion: txData.descripcion || '',
         monto: txData.monto || 0,
@@ -1621,7 +1803,8 @@ export default function App() {
         cuotaActual: txData.cuotaActual,
         montoCuota: txData.montoCuota,
         tipoTransaccion: isIncome ? 'ingreso' : 'gasto',
-        createdAt: Date.now(),
+        createdAt: nowMs,
+        updatedAt: nowMs,
       };
       savedTx = newTx;
       setTransactions(prev => [newTx, ...prev]);
@@ -2004,36 +2187,118 @@ export default function App() {
     }));
   };
 
-  const handleGenerateNewCode = () => {
-    const newCode = 'COMPARTIDA-' + Math.floor(1000 + Math.random() * 9000);
-    setProfile(prev => ({ ...prev, accountCode: newCode }));
-    showToast(`Nuevo código asignado: ${newCode}`, 'success');
+  const handleGenerateNewCode = async (): Promise<string> => {
+    const newCode = await requestUniqueAccountCode();
+    setProfile(prev => ({ ...prev, accountCode: newCode, currentUser: 'user1' }));
+    setPartnerConnected(false);
+    if (currentUserAccount) {
+      await handleUpdateAccount({ accountCode: newCode, accountType: currentUserAccount.accountType });
+    }
+    showToast(`Nuevo código único asignado: ${newCode}`, 'success');
+    return newCode;
   };
 
-  const handleJoinAccount = async (code: string) => {
-    const cleanCode = code.trim().toUpperCase();
-    setProfile(prev => ({ ...prev, accountCode: cleanCode }));
-    if (currentUserAccount) {
-      handleUpdateAccount({ accountCode: cleanCode });
+  const handleJoinAccount = async (code: string): Promise<{ success: boolean; error?: string }> => {
+    const cleanCode = normalizeAccountCode(code);
+    if (!cleanCode || cleanCode.length < 6) {
+      const msg = 'Ingresá un código de cuenta compartida válido.';
+      showToast(msg, 'error');
+      return { success: false, error: msg };
     }
 
-    // Try loading shared partner data from cloud immediately
     try {
-      const res = await fetch(`/api/sync/load?accountCode=${encodeURIComponent(cleanCode)}`);
+      const res = await fetch('/api/couple/join', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targetCode: cleanCode,
+          email: currentUserAccount?.email || '',
+          userName: currentUserAccount?.name || profile.user1Name || 'Integrante',
+          currentAccountCode: profile.accountCode,
+        }),
+      });
       const contentType = res.headers.get('content-type') || '';
-      if (res.ok && contentType.includes('application/json')) {
-        const json = await res.json();
-        if (json.success && json.data) {
-          if (Array.isArray(json.data.transactions)) setTransactions(json.data.transactions);
-          if (json.data.budgets) setBudgets(json.data.budgets);
-          if (Array.isArray(json.data.goals)) setGoals(json.data.goals);
-          if (json.data.profile) setProfile(json.data.profile);
+      const json = contentType.includes('application/json') ? await res.json() : null;
+
+      if (!res.ok || !json?.success) {
+        const errMsg =
+          json?.error ||
+          'No encontramos una cuenta compartida con ese código. Verificá que esté bien escrito.';
+        showToast(errMsg, 'error');
+        return { success: false, error: errMsg };
+      }
+
+      const assignedRole: 'user1' | 'user2' = json.assignedRole === 'user1' ? 'user1' : 'user2';
+      const resolvedUser1Name: string = json.user1Name || profile.user1Name || 'Titular 1';
+      const resolvedUser2Name: string =
+        json.user2Name || currentUserAccount?.name || profile.user2Name || 'Cuenta Compartida';
+
+      // Merge ONLY shared ('pareja') transactions and settlements; preserve ALL personal finances!
+      if (Array.isArray(json.sharedTransactions)) {
+        setTransactions(prev => {
+          const privateTxs = prev.filter(t => t.tipo !== 'pareja');
+          const sharedMap = new Map<string, Transaction>();
+          prev.filter(t => t.tipo === 'pareja').forEach(t => sharedMap.set(t.id, t));
+          for (const remoteTx of json.sharedTransactions as Transaction[]) {
+            if (!remoteTx?.id || remoteTx.tipo !== 'pareja') continue;
+            const localTx = sharedMap.get(remoteTx.id);
+            if (!localTx || Number(remoteTx.updatedAt || remoteTx.createdAt || 0) >= Number(localTx.updatedAt || localTx.createdAt || 0)) {
+              sharedMap.set(remoteTx.id, remoteTx);
+            }
+          }
+          const merged = [...privateTxs, ...Array.from(sharedMap.values())];
+          merged.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
+          return merged;
+        });
+      }
+
+      if (Array.isArray(json.settlementHistory)) {
+        setSettlementHistory(prev => {
+          const map = new Map<string, SettlementRecord>();
+          prev.forEach(s => map.set(s.id, s));
+          for (const st of json.settlementHistory as SettlementRecord[]) {
+            if (st?.id) map.set(st.id, st);
+          }
+          return Array.from(map.values());
+        });
+      }
+
+      const nextProfile: CoupleProfile = {
+        ...profile,
+        accountCode: json.accountCode,
+        currentUser: assignedRole,
+        user1Name: resolvedUser1Name,
+        user2Name: resolvedUser2Name,
+      };
+      setProfile(nextProfile);
+
+      if (currentUserAccount) {
+        const nextAccount: UserAccount = {
+          ...currentUserAccount,
+          accountCode: json.accountCode,
+          accountType: 'pareja',
+          partnerName: assignedRole === 'user2' ? resolvedUser1Name : resolvedUser2Name,
+          updatedAt: Date.now(),
+        };
+        setCurrentUserAccount(nextAccount);
+        localStorage.setItem('control_gastos_account_v1', JSON.stringify(nextAccount));
+        if (activeUserId && !isDemoMode && auth.currentUser?.uid) {
+          syncUserProfileToFirestore(auth.currentUser.uid, nextAccount).catch(() => {});
         }
       }
-    } catch {}
 
-    showToast(`¡Vinculado a la cuenta compartida ${cleanCode}!`, 'success');
-    setIsCoupleModalOpen(false);
+      const members = Array.isArray(json.members) ? json.members : [];
+      setPartnerConnected(members.length >= 2);
+      setIsCoupleModalOpen(false);
+      const partnerDisplay = assignedRole === 'user2' ? resolvedUser1Name : resolvedUser2Name;
+      showToast(`¡Cuenta vinculada con ${partnerDisplay} en sala ${json.accountCode}!`, 'success');
+      return { success: true };
+    } catch (err) {
+      console.warn('Error joining couple room:', err);
+      const errMsg = 'Error de conexión al vincular las cuentas. Intentá nuevamente.';
+      showToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    }
   };
 
   const handleImportData = (data: { transactions: Transaction[]; profile: CoupleProfile }) => {
@@ -2043,24 +2308,57 @@ export default function App() {
 
   // Profile Modal Updates
   const handleUpdateAccount = async (updates: Partial<UserAccount>) => {
-    if (!currentUserAccount) return;
-    const updated: UserAccount = { ...currentUserAccount, ...updates };
+    const baseAccount: UserAccount = currentUserAccount || {
+      id: auth.currentUser?.uid || `acc-${Date.now()}`,
+      email: (auth.currentUser?.email || '').trim().toLowerCase() || 'usuario@gastoar.com',
+      name: updates.name || auth.currentUser?.displayName || profile.user1Name || 'Usuario',
+      accountType: updates.accountType || (profile.defaultSplit === '100_user1' ? 'individual' : 'pareja'),
+      accountCode: normalizeAccountCode(profile.accountCode) || generateUniqueLocalCode('COMPARTIDA'),
+      currency: profile.currency || 'ARS',
+      createdAt: Date.now(),
+    };
+
+    const normalizedCode = updates.accountCode ? normalizeAccountCode(updates.accountCode) : undefined;
+    const updated: UserAccount = {
+      ...baseAccount,
+      ...updates,
+      ...(normalizedCode ? { accountCode: normalizedCode } : {}),
+      updatedAt: Date.now(),
+    };
     setCurrentUserAccount(updated);
     localStorage.setItem('control_gastos_account_v1', JSON.stringify(updated));
 
     setProfile(prev => ({
       ...prev,
-      user1Name: updated.name || prev.user1Name,
-      user2Name: updated.partnerName || prev.user2Name,
+      user1Name: prev.currentUser === 'user1' ? (updated.name || prev.user1Name) : prev.user1Name,
+      user2Name: prev.currentUser === 'user1' ? (updated.partnerName || prev.user2Name) : (updated.name || prev.user2Name),
       accountCode: updated.accountCode || prev.accountCode,
       currency: updated.currency || prev.currency,
     }));
+
+    if (auth.currentUser?.uid && !isDemoMode) {
+      syncUserProfileToFirestore(auth.currentUser.uid, updated).catch((err) => {
+        console.warn('Could not sync user profile to Firestore:', err);
+      });
+    }
 
     try {
       await fetch('/api/auth/update-account', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: currentUserAccount.email, updates }),
+        body: JSON.stringify({
+          email: updated.email,
+          updates: {
+            ...updates,
+            name: updated.name,
+            lastName: updated.lastName,
+            phone: updated.phone,
+            partnerName: updated.partnerName,
+            currency: updated.currency,
+            accountType: updated.accountType,
+            ...(normalizedCode ? { accountCode: normalizedCode } : {}),
+          },
+        }),
       });
     } catch (err) {
       console.warn('Could not sync account update to server:', err);
@@ -2073,13 +2371,8 @@ export default function App() {
     showToast(`¡Código "${code}" aplicado con 20% de descuento en suscripciones!`, 'success');
   };
 
-  const handleLinkCoupleCode = (code: string) => {
-    const cleanCode = code.trim().toUpperCase();
-    setProfile(prev => ({ ...prev, accountCode: cleanCode }));
-    if (currentUserAccount) {
-      handleUpdateAccount({ accountCode: cleanCode });
-    }
-    showToast(`¡Cuenta vinculada con el código de cuenta compartida ${cleanCode}!`, 'success');
+  const handleLinkCoupleCode = async (code: string): Promise<{ success: boolean; error?: string }> => {
+    return await handleJoinAccount(code);
   };
 
   // Auth Handlers (Cloud-enabled for seamless Mobile <-> PC sync)
@@ -2101,15 +2394,26 @@ export default function App() {
         const savedProfile = await getUserProfileFromFirestore(firebaseUser.uid);
         const cloudState = await getAppStateFromFirestore(firebaseUser.uid);
         const now = Date.now();
-        const acc: UserAccount = savedProfile || {
-          id: firebaseUser.uid,
-          email: firebaseUser.email || cleanEmail,
-          name: firebaseUser.displayName || cleanEmail.split('@')[0],
-          accountType: 'individual',
-          accountCode: `COMPARTIDA-${Math.floor(1000 + Math.random() * 9000)}`,
-          currency: 'ARS',
-          createdAt: now,
-        };
+        const acc: UserAccount = savedProfile
+          ? {
+              ...savedProfile,
+              accountCode:
+                savedProfile.accountCode && !isPlaceholderAccountCode(savedProfile.accountCode, savedProfile.email)
+                  ? normalizeAccountCode(savedProfile.accountCode)
+                  : await requestUniqueAccountCode(),
+            }
+          : {
+              id: firebaseUser.uid,
+              email: firebaseUser.email || cleanEmail,
+              name: firebaseUser.displayName || cleanEmail.split('@')[0],
+              accountType: 'individual',
+              accountCode: await requestUniqueAccountCode(),
+              currency: 'ARS',
+              createdAt: now,
+            };
+        if (!savedProfile || isPlaceholderAccountCode(savedProfile.accountCode, savedProfile.email)) {
+          syncUserProfileToFirestore(firebaseUser.uid, acc).catch(() => {});
+        }
         // Hydrate the account before enabling the cloud sync effects.
         // If Firestore has no state yet, start from a completely clean account.
         const state = cloudState || {};
@@ -2138,13 +2442,19 @@ export default function App() {
         );
         setProfile(
           state.profile
-            ? state.profile as CoupleProfile
+            ? {
+                ...(state.profile as CoupleProfile),
+                accountCode: isPlaceholderAccountCode((state.profile as CoupleProfile).accountCode, acc.email)
+                  ? acc.accountCode
+                  : normalizeAccountCode((state.profile as CoupleProfile).accountCode),
+              }
             : {
-                ...DEFAULT_COUPLE_PROFILE,
                 user1Name: acc.name,
                 user2Name: acc.partnerName || 'Cuenta Compartida',
+                currentUser: 'user1',
                 currency: acc.currency || 'ARS',
-                accountCode: acc.accountCode || DEFAULT_COUPLE_PROFILE.accountCode,
+                defaultSplit: acc.accountType === 'individual' ? '100_user1' : '50_50',
+                accountCode: acc.accountCode,
               },
         );
         setSettlementHistory(
@@ -2239,6 +2549,14 @@ export default function App() {
           const localScopedTxs = readScopedStorage<Transaction[]>('control_gastos_tx_v5', ownerId, []);
           const demoTxIds = new Set(DEFAULT_TRANSACTIONS.map(t => t.id));
           const cleanLocal = localScopedTxs.filter(t => t && !demoTxIds.has(t.id) && !String(t.id).startsWith('tx-'));
+          const resolvedProfile: CoupleProfile = {
+            user1Name: acc.name,
+            user2Name: acc.partnerName || 'Cuenta Compartida',
+            currentUser: 'user1',
+            currency: acc.currency || 'ARS',
+            defaultSplit: acc.accountType === 'individual' ? '100_user1' : '50_50',
+            accountCode: normalizeAccountCode(acc.accountCode) || generateUniqueLocalCode('COMPARTIDA'),
+          };
           if (cleanLocal.length > 0) {
             setTransactions(cleanLocal);
             fetch('/api/sync/save', {
@@ -2246,20 +2564,14 @@ export default function App() {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 email: acc.email,
-                accountCode: acc.accountCode,
-                data: { transactions: cleanLocal, profile }
+                accountCode: resolvedProfile.accountCode,
+                data: { transactions: cleanLocal, profile: resolvedProfile }
               })
             }).catch(() => {});
           } else {
             clearPreviousSessionData();
           }
-          setProfile({
-            ...DEFAULT_COUPLE_PROFILE,
-            user1Name: acc.name,
-            user2Name: acc.partnerName || 'Cuenta Compartida',
-            currency: acc.currency || 'ARS',
-            accountCode: acc.accountCode || DEFAULT_COUPLE_PROFILE.accountCode,
-          });
+          setProfile(resolvedProfile);
         }
 
         setIsAdmin(false);
@@ -2410,25 +2722,59 @@ export default function App() {
     selectedPlanId?: SubscriptionPlanId;
     emailVerified?: boolean;
   }): Promise<{ success: boolean; error?: string }> => {
+    const cleanEmail = data.email.trim().toLowerCase();
     try {
       setCloudSyncStatus('syncing');
 
-      const cleanEmail = data.email.trim().toLowerCase();
       if (!data.password) {
         return { success: false, error: 'Ingresá una contraseña para crear tu cuenta.' };
       }
+
+      // Guard onAuthStateChanged so registering from Mobile or Desktop never races with Firestore profile write
+      try {
+        sessionStorage.setItem('gastoar_pending_reg_email', cleanEmail);
+      } catch {}
 
       const today = new Date();
       const trialEnd = new Date(today.getTime() + 15 * 24 * 60 * 60 * 1000);
       const chosenPlan = SUBSCRIPTION_PLANS.find(p => p.id === (data.selectedPlanId || (data.accountType === 'individual' ? 'individual' : 'pareja'))) || SUBSCRIPTION_PLANS[1];
 
+      const requestedCode = normalizeAccountCode(data.accountCode);
+      const uniqueAccountCode =
+        requestedCode && !isPlaceholderAccountCode(requestedCode, cleanEmail)
+          ? requestedCode
+          : await requestUniqueAccountCode();
+
+      let firebaseUser = auth.currentUser;
+      const alreadyRegisteredSameUser =
+        firebaseUser && firebaseUser.email?.toLowerCase() === cleanEmail;
+
+      if (!alreadyRegisteredSameUser) {
+        try {
+          firebaseUser = await registerWithEmailFirebase(cleanEmail, data.password, data.name.trim(), data.lastName?.trim());
+        } catch (firebaseError: any) {
+          if (firebaseError?.code === 'auth/email-already-in-use') {
+            return { success: false, error: 'Ya existe una cuenta con este correo. Elegí “Iniciar sesión”.' };
+          }
+          return { success: false, error: 'No se pudo crear la cuenta. Intentá nuevamente.' };
+        }
+      }
+
+      if (!firebaseUser) {
+        return { success: false, error: 'No se pudo completar el registro en Firebase.' };
+      }
+
+      const cleanPartnerName = data.partnerName ? data.partnerName.trim() : undefined;
+      const cleanLastName = data.lastName ? data.lastName.trim() : undefined;
+      const cleanPhone = data.phone ? data.phone.trim() : undefined;
+
       const initialSub: UserSubscription = {
         id: 'sub-' + Date.now(),
-        userId: 'usr-' + Date.now(),
+        userId: firebaseUser.uid,
         userEmail: cleanEmail,
-        userName: `${data.name.trim()}${data.lastName ? ' ' + data.lastName.trim() : ''}`,
-        partnerName: data.partnerName ? data.partnerName.trim() : undefined,
-        accountCode: data.accountCode ? data.accountCode.replace(/^(PAREJA|PAIR)-/, 'COMPARTIDA-') : ('COMPARTIDA-' + Math.floor(1000 + Math.random() * 9000)),
+        userName: `${data.name.trim()}${cleanLastName ? ' ' + cleanLastName : ''}`,
+        ...(cleanPartnerName ? { partnerName: cleanPartnerName } : {}),
+        accountCode: uniqueAccountCode,
         planId: chosenPlan.id,
         planName: chosenPlan.name,
         status: 'trial',
@@ -2445,34 +2791,24 @@ export default function App() {
       };
 
       const cleanProfile: CoupleProfile = {
-        accountCode: initialSub.accountCode,
+        accountCode: uniqueAccountCode,
         user1Name: data.name.trim(),
-        user2Name: data.accountType === 'individual' ? 'Fondo Ahorro' : (data.partnerName ? data.partnerName.trim() : 'Cuenta Compartida'),
+        user2Name: data.accountType === 'individual' ? 'Fondo Ahorro' : (cleanPartnerName || 'Cuenta Compartida'),
         currentUser: 'user1',
         currency: data.currency || 'ARS',
         defaultSplit: data.accountType === 'individual' ? '100_user1' : '50_50',
       };
 
-      let firebaseUser;
-      try {
-        firebaseUser = await registerWithEmailFirebase(cleanEmail, data.password, data.name.trim(), data.lastName?.trim());
-      } catch (firebaseError: any) {
-        if (firebaseError?.code === 'auth/email-already-in-use') {
-          return { success: false, error: 'Ya existe una cuenta con este correo. Elegí “Iniciar sesión”.' };
-        }
-        return { success: false, error: 'No se pudo crear la cuenta. Intentá nuevamente.' };
-      }
-
       const payload = {
         name: data.name.trim(),
-        lastName: data.lastName ? data.lastName.trim() : undefined,
-        phone: data.phone ? data.phone.trim() : undefined,
+        lastName: cleanLastName,
+        phone: cleanPhone,
         email: cleanEmail,
         password: data.password,
         accountType: data.accountType,
-        partnerName: data.partnerName,
+        partnerName: cleanPartnerName,
         currency: data.currency || 'ARS',
-        accountCode: initialSub.accountCode,
+        accountCode: uniqueAccountCode,
         selectedPlanId: chosenPlan.id,
         initialData: {
           transactions: [],
@@ -2487,57 +2823,97 @@ export default function App() {
         },
       };
 
-      const newAcc: UserAccount = {
-        id: firebaseUser.uid,
-        email: cleanEmail,
-        name: data.name.trim(),
-        lastName: data.lastName ? data.lastName.trim() : undefined,
-        phone: data.phone ? data.phone.trim() : undefined,
-        accountType: data.accountType,
-        partnerName: data.partnerName ? data.partnerName.trim() : undefined,
-        currency: data.currency || 'ARS',
-        accountCode: initialSub.accountCode,
-        selectedPlanId: chosenPlan.id,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        emailVerified: firebaseUser.emailVerified,
-      };
-
-      await syncUserProfileToFirestore(firebaseUser.uid, newAcc);
-      await syncAppStateToFirestore(firebaseUser.uid, payload.initialData);
-
-      // Also persist to server database so Admin Panel immediately recognizes the created account
+      // Register with server first so any server-enforced unique accountCode becomes authoritative everywhere
+      let authoritativeCode = uniqueAccountCode;
       try {
-        await fetch('/api/auth/register', {
+        const srvRes = await fetch('/api/auth/register', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
+        const ct = srvRes.headers.get('content-type') || '';
+        if (ct.includes('application/json')) {
+          const srvJson = await srvRes.json();
+          if (srvJson?.account?.accountCode) {
+            authoritativeCode = normalizeAccountCode(srvJson.account.accountCode);
+          }
+        }
+        if (srvRes.status === 409) {
+          await fetch('/api/auth/update-account', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              email: cleanEmail,
+              updates: {
+                id: firebaseUser.uid,
+                name: data.name.trim(),
+                lastName: cleanLastName,
+                phone: cleanPhone,
+                partnerName: cleanPartnerName,
+                accountType: data.accountType,
+                currency: data.currency || 'ARS',
+                selectedPlanId: chosenPlan.id,
+                ...(authoritativeCode ? { accountCode: authoritativeCode } : {}),
+              },
+            }),
+          }).catch(() => {});
+        }
       } catch (srvErr) {
         console.warn('Server registration sync notice:', srvErr);
       }
 
+      initialSub.accountCode = authoritativeCode;
+      cleanProfile.accountCode = authoritativeCode;
+      payload.accountCode = authoritativeCode;
+      payload.initialData.profile = cleanProfile;
+      payload.initialData.subscriptions = [initialSub];
+
+      const newAcc: UserAccount = {
+        id: firebaseUser.uid,
+        email: cleanEmail,
+        name: data.name.trim(),
+        lastName: cleanLastName,
+        phone: cleanPhone,
+        accountType: data.accountType,
+        partnerName: cleanPartnerName,
+        currency: data.currency || 'ARS',
+        accountCode: authoritativeCode,
+        selectedPlanId: chosenPlan.id,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        emailVerified: Boolean(data.emailVerified ?? firebaseUser.emailVerified),
+      };
+
+      // Sync to Firestore resiliently so transient cloud issues never drop local/server profile persistence
+      await Promise.allSettled([
+        syncUserProfileToFirestore(firebaseUser.uid, newAcc),
+        syncAppStateToFirestore(firebaseUser.uid, payload.initialData),
+      ]);
+
+      // Reset prior session/demo caches BEFORE hydrating the new account
+      clearPreviousSessionData();
+
       setCurrentUserAccount(newAcc);
       localStorage.setItem('control_gastos_account_v1', JSON.stringify(newAcc));
 
-      // Update local registry of known accounts to prevent duplicate creation
+      try {
+        localStorage.removeItem('gastoar_pending_reg_draft_v1');
+      } catch {}
+
       try {
         const knownStr = localStorage.getItem('control_gastos_known_accounts_v1');
         const known = knownStr ? JSON.parse(knownStr) : {};
         known[cleanEmail] = {
           email: cleanEmail,
           name: data.name.trim(),
-          lastName: data.lastName ? data.lastName.trim() : '',
-          phone: data.phone ? data.phone.trim() : '',
-          accountCode: initialSub.accountCode,
+          lastName: cleanLastName || '',
+          phone: cleanPhone || '',
+          accountCode: authoritativeCode,
           createdAt: Date.now(),
         };
         localStorage.setItem('control_gastos_known_accounts_v1', JSON.stringify(known));
       } catch {}
 
-      // IMPORTANT: discard any demo/previous-account state before enabling
-      // the real session. The new account is hydrated only from its own UID.
-      clearPreviousSessionData();
       setProfile(cleanProfile);
       setSubscriptions([initialSub]);
 
@@ -2548,22 +2924,21 @@ export default function App() {
 
       setIsAuthenticated(true);
       localStorage.setItem('control_gastos_is_authenticated', 'true');
-      setCloudSyncStatus('syncing');
-      // The Firestore listener must be the first authoritative read for the
-      // new UID. Do not allow the auto-sync effect to upload stale/demo data.
-      isInitialCloudLoadDone.current = false;
+      setCloudSyncStatus('synced');
+      isInitialCloudLoadDone.current = true;
       setActiveTab('dashboard');
-
-      // Sync profile to Firestore
-      if (newAcc.id) {
-        syncUserProfileToFirestore(newAcc.id, newAcc).catch(() => {});
-      }
+      markSessionUnlocked();
+      setIsAppLocked(false);
 
       showToast('¡Cuenta creada y sincronizada en la nube con 15 días de prueba gratis! ☁️', 'success');
       return { success: true };
     } catch (err: any) {
       console.error('Error registering:', err);
-      return { success: false, error: 'Error al registrar la cuenta. Podés ingresar en Modo Demo.' };
+      return { success: false, error: 'Error al registrar la cuenta. Verificá tus datos e intentá nuevamente.' };
+    } finally {
+      try {
+        sessionStorage.removeItem('gastoar_pending_reg_email');
+      } catch {}
     }
   };
 
@@ -2577,54 +2952,176 @@ export default function App() {
 
       const email = user.email.toLowerCase();
       const name = user.displayName || email.split('@')[0];
-      const accountCode = 'COMPARTIDA-' + Math.floor(1000 + Math.random() * 9000);
 
-      const acc: UserAccount = {
-        id: user.uid,
-        email,
-        name,
-        accountType: 'individual',
-        accountCode,
-        currency: 'ARS',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      };
+      // 1. Check if this Google account already exists in Firestore or Express DB
+      const [existingFirestoreProfile, existingCloudState] = await Promise.all([
+        getUserProfileFromFirestore(user.uid).catch(() => null),
+        getAppStateFromFirestore(user.uid).catch(() => null),
+      ]);
 
-      // Try server sync
-      try {
-        await fetch('/api/auth/register', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: acc.name,
-            email: acc.email,
-            accountType: acc.accountType,
-            currency: acc.currency,
-            accountCode: acc.accountCode,
-            initialData: {
-              transactions: [],
-              categoryMap: DEFAULT_CATEGORY_MAP,
-              categoryColors: DEFAULT_CATEGORY_COLORS,
-              budgets: { categories: {}, subcategories: {} },
-              profile: { ...DEFAULT_COUPLE_PROFILE, user1Name: acc.name, accountCode: acc.accountCode },
-              settlementHistory: [],
-              goals: [],
-              subscriptions: [],
-              vencimientos: [],
-            },
-          }),
+      let existingServerAcc: UserAccount | null = null;
+      let existingServerData: any = null;
+      if (!existingFirestoreProfile) {
+        try {
+          const srvRes = await fetch(`/api/sync/load?email=${encodeURIComponent(email)}`);
+          if (srvRes.ok) {
+            const ct = srvRes.headers.get('content-type') || '';
+            if (ct.includes('application/json')) {
+              const srvJson = await srvRes.json();
+              if (srvJson?.account) existingServerAcc = srvJson.account;
+              if (srvJson?.data) existingServerData = srvJson.data;
+            }
+          }
+        } catch {}
+      }
+
+      const knownExistingAcc = existingFirestoreProfile || existingServerAcc;
+
+      if (knownExistingAcc) {
+        const resolvedCode = isPlaceholderAccountCode(knownExistingAcc.accountCode, email)
+          ? await requestUniqueAccountCode()
+          : normalizeAccountCode(knownExistingAcc.accountCode);
+
+        const acc: UserAccount = {
+          ...knownExistingAcc,
+          id: user.uid,
+          email,
+          name: knownExistingAcc.name || name,
+          accountCode: resolvedCode,
+          updatedAt: Date.now(),
+        };
+
+        const state = existingCloudState || existingServerData || {};
+        clearPreviousSessionData();
+        setTransactions(Array.isArray(state.transactions) ? state.transactions as Transaction[] : []);
+        setCategoryMap(
+          state.categoryMap && Object.keys(state.categoryMap as object).length > 0
+            ? state.categoryMap as CategoryMap
+            : DEFAULT_CATEGORY_MAP,
+        );
+        setCategoryColors(
+          state.categoryColors && Object.keys(state.categoryColors as object).length > 0
+            ? { ...(state.categoryColors as CategoryColors), ...DEFAULT_CATEGORY_COLORS }
+            : DEFAULT_CATEGORY_COLORS,
+        );
+        setBudgets(
+          state.budgets && typeof state.budgets === 'object'
+            ? state.budgets as Budgets
+            : { categories: {}, subcategories: {} },
+        );
+        setSettlementHistory(Array.isArray(state.settlementHistory) ? state.settlementHistory as SettlementRecord[] : []);
+        setGoals(Array.isArray(state.goals) ? state.goals as Goal[] : []);
+        setSubscriptions(Array.isArray(state.subscriptions) ? state.subscriptions as UserSubscription[] : []);
+        setVencimientos(Array.isArray(state.vencimientos) ? state.vencimientos as Vencimiento[] : []);
+
+        const remoteProf = state.profile as CoupleProfile | undefined;
+        setProfile({
+          accountCode: resolvedCode,
+          user1Name: remoteProf?.user1Name || acc.name,
+          user2Name: remoteProf?.user2Name || acc.partnerName || 'Cuenta Compartida',
+          currentUser: remoteProf?.currentUser || 'user1',
+          currency: remoteProf?.currency || acc.currency || 'ARS',
+          defaultSplit: remoteProf?.defaultSplit || (acc.accountType === 'individual' ? '100_user1' : '50_50'),
         });
-      } catch {}
 
-      // Save locally
-      setCurrentUserAccount(acc);
-      localStorage.setItem('control_gastos_account_v1', JSON.stringify(acc));
+        setCurrentUserAccount(acc);
+        localStorage.setItem('control_gastos_account_v1', JSON.stringify(acc));
+        if (!existingFirestoreProfile || isPlaceholderAccountCode(knownExistingAcc.accountCode, email)) {
+          syncUserProfileToFirestore(user.uid, acc).catch(() => {});
+        }
+      } else {
+        // Brand-new Google user -> assign unique account code + 15-day trial
+        const freshCode = await requestUniqueAccountCode();
+        const today = new Date();
+        const trialEnd = new Date(today.getTime() + 15 * 24 * 60 * 60 * 1000);
+        const initialSub: UserSubscription = {
+          id: 'sub-' + Date.now(),
+          userId: user.uid,
+          userEmail: email,
+          userName: name,
+          accountCode: freshCode,
+          planId: 'individual',
+          planName: 'Plan Personal',
+          status: 'trial',
+          billingCycle: 'monthly',
+          pricePaid: 0,
+          currency: 'ARS',
+          paymentMethod: 'Mercado Pago',
+          startDate: today.toISOString().split('T')[0],
+          trialEndsDate: trialEnd.toISOString().split('T')[0],
+          trialDaysGranted: 15,
+          autoRenew: true,
+          createdAt: Date.now(),
+          notes: 'Período de prueba de 15 días concedido al registrarse.',
+        };
+        const cleanProfile: CoupleProfile = {
+          accountCode: freshCode,
+          user1Name: name,
+          user2Name: 'Cuenta Compartida',
+          currentUser: 'user1',
+          currency: 'ARS',
+          defaultSplit: '100_user1',
+        };
+        const acc: UserAccount = {
+          id: user.uid,
+          email,
+          name,
+          accountType: 'individual',
+          selectedPlanId: 'individual',
+          accountCode: freshCode,
+          currency: 'ARS',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          emailVerified: true,
+        };
 
-      // Reset state for the new Google session; never reuse Demo data.
-      clearPreviousSessionData();
-      setCategoryMap(DEFAULT_CATEGORY_MAP);
-      setCategoryColors(DEFAULT_CATEGORY_COLORS);
-      setProfile({ ...DEFAULT_COUPLE_PROFILE, user1Name: acc.name, accountCode: acc.accountCode });
+        try {
+          await fetch('/api/auth/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: acc.name,
+              email: acc.email,
+              accountType: acc.accountType,
+              currency: acc.currency,
+              accountCode: freshCode,
+              selectedPlanId: 'individual',
+              initialData: {
+                transactions: [],
+                categoryMap: DEFAULT_CATEGORY_MAP,
+                categoryColors: DEFAULT_CATEGORY_COLORS,
+                budgets: { categories: {}, subcategories: {} },
+                profile: cleanProfile,
+                settlementHistory: [],
+                goals: [],
+                subscriptions: [initialSub],
+                vencimientos: [],
+              },
+            }),
+          });
+        } catch {}
+
+        await syncUserProfileToFirestore(user.uid, acc).catch(() => {});
+        await syncAppStateToFirestore(user.uid, {
+          transactions: [],
+          categoryMap: DEFAULT_CATEGORY_MAP,
+          categoryColors: DEFAULT_CATEGORY_COLORS,
+          budgets: { categories: {}, subcategories: {} },
+          profile: cleanProfile,
+          settlementHistory: [],
+          goals: [],
+          subscriptions: [initialSub],
+          vencimientos: [],
+        }).catch(() => {});
+
+        clearPreviousSessionData();
+        setCurrentUserAccount(acc);
+        localStorage.setItem('control_gastos_account_v1', JSON.stringify(acc));
+        setCategoryMap(DEFAULT_CATEGORY_MAP);
+        setCategoryColors(DEFAULT_CATEGORY_COLORS);
+        setProfile(cleanProfile);
+        setSubscriptions([initialSub]);
+      }
 
       setIsAdmin(false);
       setIsDemoMode(false);
@@ -2633,14 +3130,9 @@ export default function App() {
 
       setIsAuthenticated(true);
       localStorage.setItem('control_gastos_is_authenticated', 'true');
-      setCloudSyncStatus('syncing');
-      // The Firestore listener must be the first authoritative read for the
-      // new UID. Do not allow the auto-sync effect to upload stale/demo data.
-      isInitialCloudLoadDone.current = false;
+      setCloudSyncStatus('synced');
+      isInitialCloudLoadDone.current = true;
       setActiveTab('dashboard');
-
-      // Sync profile to Firestore
-      syncUserProfileToFirestore(user.uid, acc).catch(() => {});
 
       markSessionUnlocked();
       setIsAppLocked(false);
@@ -2702,7 +3194,7 @@ export default function App() {
     setVencimientos([]);
     setSettlementHistory([]);
     setProfile({
-      accountCode: 'COMPARTIDA-' + Math.floor(1000 + Math.random() * 9000),
+      accountCode: generateUniqueLocalCode('COMPARTIDA'),
       user1Name: 'Mi Usuario',
       user2Name: 'Cuenta Compartida',
       currentUser: 'user1',
@@ -2739,6 +3231,7 @@ export default function App() {
     setIsAuthenticated(false);
     setIsAdmin(false);
     setIsDemoMode(false);
+    setPartnerConnected(false);
     setCurrentUserAccount(null);
     setTransactions([]);
     setGoals([]);
@@ -2746,7 +3239,7 @@ export default function App() {
     setVencimientos([]);
     setSettlementHistory([]);
     setProfile({
-      accountCode: 'COMPARTIDA-' + Math.floor(1000 + Math.random() * 9000),
+      accountCode: generateUniqueLocalCode('COMPARTIDA'),
       user1Name: 'Mi Usuario',
       user2Name: 'Cuenta Compartida',
       currentUser: 'user1',
@@ -3276,6 +3769,9 @@ export default function App() {
                 userAccount={currentUserAccount}
                 profile={profile}
                 subscription={activeUserSub}
+                partnerConnected={partnerConnected}
+                onJoinAccount={handleJoinAccount}
+                onGenerateNewCode={handleGenerateNewCode}
                 onUpdateProfile={(data) => {
                   setProfile(prev => ({ ...prev, ...data }));
                   showToast('Perfil actualizado con éxito', 'success');
@@ -3475,6 +3971,7 @@ export default function App() {
         isOpen={isCoupleModalOpen}
         onClose={() => setIsCoupleModalOpen(false)}
         profile={profile}
+        partnerConnected={partnerConnected}
         onUpdateProfile={(newProfile) => {
           setProfile(prev => ({ ...prev, ...newProfile }));
         }}
@@ -3520,6 +4017,7 @@ export default function App() {
         profile={profile}
         userAccount={currentUserAccount}
         activeSubscription={activeUserSub}
+        partnerConnected={partnerConnected}
         isDarkMode={isDarkMode}
         onToggleDarkMode={() => setIsDarkMode(prev => !prev)}
         onUpdateProfile={(newProf) => {
@@ -3529,7 +4027,9 @@ export default function App() {
         onUpdateAccount={handleUpdateAccount}
         onUpdateSubscription={handleUpdateSubscription}
         onApplyDiscountCode={handleApplyDiscountCode}
+        onJoinAccount={handleJoinAccount}
         onLinkCoupleCode={handleLinkCoupleCode}
+        onGenerateNewCode={handleGenerateNewCode}
         onOpenSubscriptionsTab={() => {
           setIsProfileModalOpen(false);
           setActiveTab('subscriptions');

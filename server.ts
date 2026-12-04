@@ -75,7 +75,8 @@ interface UserDataPayload {
   wallets?: any[];
   walletTransfers?: any[];
   cardConfigs?: any[];
-  members?: Array<{ email: string; name: string; lastSeen: number }>;
+  members?: Array<{ email: string; name: string; role?: 'user1' | 'user2'; lastSeen: number }>;
+  ownerEmail?: string;
   updatedAt: number;
 }
 
@@ -431,6 +432,50 @@ function saveDb(db: DatabaseSchema) {
   }
 }
 
+const SERVER_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+const SERVER_PLACEHOLDER_CODES = new Set([
+  "",
+  "COMPARTIDA",
+  "COMPARTIDA-2026",
+  "COMPARTIDA-GASTOAR",
+  "PAREJA-2026",
+  "PAIR-2026",
+]);
+
+function normalizeServerAccountCode(raw?: unknown): string {
+  if (typeof raw !== "string") return "";
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/^(PAREJA|PAIR)-/, "COMPARTIDA-");
+}
+
+function isAccountCodeTaken(db: DatabaseSchema, code: string): boolean {
+  if (!code || SERVER_PLACEHOLDER_CODES.has(code)) return true;
+  if (db.accountCodeToEmail[code]) return true;
+  if (db.accountsData[code]) return true;
+  return Object.values(db.users).some(
+    (u) => normalizeServerAccountCode(u?.accountCode) === code
+  );
+}
+
+function generateUniqueServerAccountCode(db: DatabaseSchema): string {
+  for (let attempt = 0; attempt < 30; attempt++) {
+    let suffix = "";
+    for (let i = 0; i < 6; i++) {
+      suffix +=
+        SERVER_CODE_ALPHABET[
+          Math.floor(Math.random() * SERVER_CODE_ALPHABET.length)
+        ];
+    }
+    const candidate = `COMPARTIDA-${suffix}`;
+    if (!isAccountCodeTaken(db, candidate)) {
+      return candidate;
+    }
+  }
+  return `COMPARTIDA-${Date.now().toString(36).toUpperCase().slice(-6)}`;
+}
+
 // Server-side Gemini AI Client
 let aiClient: GoogleGenAI | null = null;
 
@@ -516,9 +561,11 @@ app.post("/api/auth/register", (req, res) => {
       });
     }
 
-    const finalAccountCode = (accountCode && typeof accountCode === "string" && accountCode.trim())
-      ? accountCode.trim().toUpperCase()
-      : `PAIR-${Math.floor(1000 + Math.random() * 9000)}`;
+    const requestedCode = normalizeServerAccountCode(accountCode);
+    const finalAccountCode =
+      requestedCode && !isAccountCodeTaken(db, requestedCode)
+        ? requestedCode
+        : generateUniqueServerAccountCode(db);
 
     const now = Date.now();
     const newUser: UserRecord = {
@@ -540,61 +587,74 @@ app.post("/api/auth/register", (req, res) => {
     db.users[cleanEmail] = newUser;
     db.accountCodeToEmail[finalAccountCode] = cleanEmail;
 
-    // Check if there was existing data under accountCode (e.g. partner had created it)
-    const existingSharedData = db.accountsData[finalAccountCode];
-
     const trialDays = 15;
     const renewalDateStr = new Date(now + trialDays * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
     const todayStr = new Date(now).toISOString().split("T")[0];
     const userPlan = selectedPlanId || (accountType === "individual" ? "individual" : "pareja");
 
-    const userInitialSubscription = initialData?.subscriptions?.[0] || {
-      id: `sub-${now}`,
-      userId: newUser.id,
-      userEmail: cleanEmail,
-      userName: `${name.trim()}${lastName ? " " + String(lastName).trim() : ""}`.trim(),
-      partnerName: partnerName ? String(partnerName).trim() : undefined,
+    const userInitialSubscription = initialData?.subscriptions?.[0]
+      ? { ...initialData.subscriptions[0], accountCode: finalAccountCode }
+      : {
+          id: `sub-${now}`,
+          userId: newUser.id,
+          userEmail: cleanEmail,
+          userName: `${name.trim()}${lastName ? " " + String(lastName).trim() : ""}`.trim(),
+          partnerName: partnerName ? String(partnerName).trim() : undefined,
+          accountCode: finalAccountCode,
+          planId: userPlan,
+          planName: userPlan === "pro_ai" ? "Plan Pro & IA" : (userPlan === "individual" ? "Plan Personal" : "Plan Dúo"),
+          status: "trial",
+          billingCycle: "monthly",
+          pricePaid: 0,
+          currency,
+          paymentMethod: "Mercado Pago (Prueba 15 Días)",
+          startDate: todayStr,
+          lastPaymentDate: todayStr,
+          nextRenewalDate: renewalDateStr,
+          trialEndsDate: renewalDateStr,
+          trialDaysGranted: trialDays,
+          autoRenew: true,
+          createdAt: now,
+          notes: "Período de prueba de 15 días concedido al registrarse.",
+        };
+
+    const resolvedProfile = {
+      ...(initialData?.profile || {}),
       accountCode: finalAccountCode,
-      planId: userPlan,
-      planName: userPlan === "pro_ai" ? "Plan Pro & IA" : (userPlan === "individual" ? "Plan Personal" : "Plan Dúo"),
-      status: "trial",
-      billingCycle: "monthly",
-      pricePaid: 0,
-      currency,
-      paymentMethod: "Mercado Pago (Prueba 15 Días)",
-      startDate: todayStr,
-      lastPaymentDate: todayStr,
-      nextRenewalDate: renewalDateStr,
-      trialEndsDate: renewalDateStr,
-      trialDaysGranted: trialDays,
-      autoRenew: true,
-      createdAt: now,
-      notes: "Período de prueba de 15 días concedido al registrarse.",
+      user1Name: initialData?.profile?.user1Name || name.trim(),
+      user2Name:
+        initialData?.profile?.user2Name ||
+        (partnerName ? partnerName.trim() : (accountType === "individual" ? "Fondo Ahorro" : "Cuenta Compartida")),
+      currentUser: "user1",
+      currency: initialData?.profile?.currency || currency,
+      defaultSplit: initialData?.profile?.defaultSplit || (accountType === "individual" ? "100_user1" : "50_50"),
     };
 
-    const newUserData: UserDataPayload = existingSharedData || {
+    const newUserData: UserDataPayload = {
       transactions: initialData?.transactions || [],
       categoryMap: initialData?.categoryMap || null,
       categoryColors: initialData?.categoryColors || null,
       budgets: initialData?.budgets || { categories: {}, subcategories: {} },
-      profile: initialData?.profile || {
-        accountCode: finalAccountCode,
-        user1Name: name.trim(),
-        user2Name: partnerName ? partnerName.trim() : (accountType === "individual" ? "Fondo Ahorro" : "Cuenta Compartida"),
-        currentUser: "user1",
-        currency,
-        defaultSplit: "50_50",
-      },
+      profile: resolvedProfile,
       settlementHistory: initialData?.settlementHistory || [],
       goals: initialData?.goals || [],
-      subscriptions: initialData?.subscriptions?.length ? initialData.subscriptions : [userInitialSubscription],
+      subscriptions: initialData?.subscriptions?.length ? [userInitialSubscription] : [userInitialSubscription],
       alertItems: initialData?.alertItems || [],
       vencimientos: initialData?.vencimientos || [],
+      ownerEmail: cleanEmail,
+      members: [{ email: cleanEmail, name: name.trim(), role: "user1", lastSeen: now }],
       updatedAt: now,
     };
 
     db.accountsData[cleanEmail] = newUserData;
-    db.accountsData[finalAccountCode] = newUserData;
+    db.accountsData[finalAccountCode] = {
+      transactions: (newUserData.transactions || []).filter((t: any) => t && t.tipo === "pareja"),
+      settlementHistory: newUserData.settlementHistory || [],
+      profile: resolvedProfile,
+      ownerEmail: cleanEmail,
+      members: [{ email: cleanEmail, name: name.trim(), role: "user1", lastSeen: now }],
+      updatedAt: now,
+    };
     if (!db.subscriptions) db.subscriptions = {};
     db.subscriptions[cleanEmail] = userInitialSubscription;
 
@@ -799,7 +859,7 @@ app.get("/api/sync/load", (req, res) => {
   }
 });
 
-// Update Account Profile details
+// Update Account Profile details (with safe upsert for Firebase-registered users)
 app.post("/api/auth/update-account", (req, res) => {
   try {
     const { email, updates } = req.body;
@@ -808,20 +868,32 @@ app.post("/api/auth/update-account", (req, res) => {
     }
     const cleanEmail = email.trim().toLowerCase();
     const db = getDb();
-    const user = db.users[cleanEmail];
-    if (!user) {
-      return res.status(404).json({ success: false, error: "Usuario no encontrado." });
-    }
+    const now = Date.now();
+    const existing = db.users[cleanEmail];
+    const normalizedNewCode = normalizeServerAccountCode(updates?.accountCode);
+
+    const baseUser: UserRecord = existing || {
+      id: updates?.id || `acc-${now}`,
+      email: cleanEmail,
+      name: updates?.name || cleanEmail.split("@")[0],
+      accountType: updates?.accountType === "pareja" ? "pareja" : "individual",
+      accountCode: normalizedNewCode || generateUniqueServerAccountCode(db),
+      currency: updates?.currency || "ARS",
+      selectedPlanId: updates?.selectedPlanId || "individual",
+      createdAt: now,
+      updatedAt: now,
+    };
 
     const updatedUser: UserRecord = {
-      ...user,
+      ...baseUser,
       ...updates,
+      accountCode: normalizedNewCode || baseUser.accountCode,
       email: cleanEmail,
-      updatedAt: Date.now(),
+      updatedAt: now,
     };
 
     db.users[cleanEmail] = updatedUser;
-    if (updatedUser.accountCode) {
+    if (updatedUser.accountCode && !db.accountCodeToEmail[updatedUser.accountCode]) {
       db.accountCodeToEmail[updatedUser.accountCode] = cleanEmail;
     }
     saveDb(db);
@@ -2637,20 +2709,209 @@ app.post("/api/mercadopago/webhook", async (req, res) => {
 });
 
 // ==========================================
-// REAL MULTI-USER SHARED COUPLE SYNC
+// REAL MULTI-USER SHARED COUPLE SYNC & LINKING
 // ==========================================
+
+// Generate a guaranteed unique room code for a new account or rotation
+app.get("/api/couple/generate-code", (_req, res) => {
+  try {
+    const db = getDb();
+    const accountCode = generateUniqueServerAccountCode(db);
+    return res.json({ success: true, accountCode });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Validate and join an existing Plan Dúo shared room without overwriting personal data
+app.post("/api/couple/join", (req, res) => {
+  try {
+    const { targetCode, email, userName, currentAccountCode } = req.body || {};
+    const cleanTargetCode = normalizeServerAccountCode(targetCode);
+    const cleanCurrentCode = normalizeServerAccountCode(currentAccountCode);
+
+    if (!cleanTargetCode || cleanTargetCode.length < 6) {
+      return res.status(400).json({
+        success: false,
+        error: "Ingresá un código de vínculo válido (ej: COMPARTIDA-7K9M2X).",
+      });
+    }
+
+    if (cleanCurrentCode && cleanTargetCode === cleanCurrentCode) {
+      return res.status(400).json({
+        success: false,
+        error: "Ese es tu propio código actual. Pedile a tu pareja el código de su perfil para vincularse.",
+      });
+    }
+
+    const db = getDb();
+    const now = Date.now();
+    const ownerEmailFromMap = db.accountCodeToEmail[cleanTargetCode];
+    const userWithCode = Object.values(db.users).find(
+      (u) => normalizeServerAccountCode(u.accountCode) === cleanTargetCode
+    );
+    const ownerEmail = (ownerEmailFromMap || userWithCode?.email || "").toLowerCase();
+    let room = db.accountsData[cleanTargetCode];
+
+    if (!room && !ownerEmail) {
+      return res.status(404).json({
+        success: false,
+        error: "No encontramos ninguna cuenta activa con ese código. Verificá que esté bien escrito y que tu pareja tenga la app abierta.",
+      });
+    }
+
+    if (!room && ownerEmail) {
+      const ownerData = db.accountsData[ownerEmail];
+      const ownerUser = db.users[ownerEmail];
+      room = {
+        transactions: Array.isArray(ownerData?.transactions)
+          ? ownerData.transactions.filter((t: any) => t && t.tipo === "pareja")
+          : [],
+        settlementHistory: Array.isArray(ownerData?.settlementHistory)
+          ? ownerData.settlementHistory
+          : [],
+        profile: ownerData?.profile || {
+          accountCode: cleanTargetCode,
+          user1Name: ownerUser?.name || "Usuario 1",
+          user2Name: ownerUser?.partnerName || "Cuenta Compartida",
+          currentUser: "user1",
+          currency: ownerUser?.currency || "ARS",
+          defaultSplit: "50_50",
+        },
+        ownerEmail,
+        members: [
+          {
+            email: ownerEmail,
+            name: ownerUser?.name || ownerData?.profile?.user1Name || "Usuario 1",
+            role: "user1",
+            lastSeen: now,
+          },
+        ],
+        updatedAt: now,
+      };
+    }
+
+    const cleanJoinEmail =
+      typeof email === "string" && email.trim()
+        ? email.trim().toLowerCase()
+        : `partner_${now}@local`;
+    const joinDisplayName =
+      typeof userName === "string" && userName.trim()
+        ? userName.trim()
+        : db.users[cleanJoinEmail]?.name || "Pareja";
+
+    const existingOwnerEmail = (
+      room!.ownerEmail ||
+      ownerEmail ||
+      room!.members?.find((m) => m.role === "user1")?.email ||
+      room!.members?.[0]?.email ||
+      ""
+    ).toLowerCase();
+
+    const assignedRole: "user1" | "user2" =
+      existingOwnerEmail && existingOwnerEmail === cleanJoinEmail ? "user1" : "user2";
+
+    const members = Array.isArray(room!.members) ? [...room!.members] : [];
+    const existingIdx = members.findIndex((m) => m.email === cleanJoinEmail);
+    if (existingIdx >= 0) {
+      members[existingIdx] = {
+        email: cleanJoinEmail,
+        name: joinDisplayName,
+        role: assignedRole,
+        lastSeen: now,
+      };
+    } else if (members.length < 4) {
+      members.push({
+        email: cleanJoinEmail,
+        name: joinDisplayName,
+        role: assignedRole,
+        lastSeen: now,
+      });
+    }
+
+    const ownerRecord = existingOwnerEmail ? db.users[existingOwnerEmail] : undefined;
+    const ownerMember = members.find((m) => m.email === existingOwnerEmail) || members.find((m) => m.role === "user1");
+    const partnerMember = members.find((m) => m.email !== existingOwnerEmail);
+
+    const user1Name =
+      ownerRecord?.name ||
+      ownerMember?.name ||
+      room!.profile?.user1Name ||
+      "Titular 1";
+    const user2Name =
+      assignedRole === "user2"
+        ? joinDisplayName
+        : partnerMember?.name || room!.profile?.user2Name || "Cuenta Compartida";
+
+    const updatedRoom: UserDataPayload = {
+      ...room!,
+      ownerEmail: existingOwnerEmail || ownerEmail || cleanJoinEmail,
+      members,
+      profile: {
+        ...(room!.profile || {}),
+        accountCode: cleanTargetCode,
+        user1Name,
+        user2Name,
+      },
+      updatedAt: now,
+    };
+
+    db.accountsData[cleanTargetCode] = updatedRoom;
+
+    if (cleanJoinEmail && !cleanJoinEmail.endsWith("@local")) {
+      const existingJoiningUser = db.users[cleanJoinEmail];
+      db.users[cleanJoinEmail] = {
+        ...(existingJoiningUser || {
+          id: `acc-${now}`,
+          email: cleanJoinEmail,
+          name: joinDisplayName,
+          currency: ownerRecord?.currency || "ARS",
+          createdAt: now,
+        }),
+        accountType: "pareja",
+        selectedPlanId: existingJoiningUser?.selectedPlanId === "pro_ai" ? "pro_ai" : "pareja",
+        accountCode: cleanTargetCode,
+        partnerName: assignedRole === "user2" ? user1Name : user2Name,
+        updatedAt: now,
+      };
+    }
+
+    saveDb(db);
+
+    return res.json({
+      success: true,
+      accountCode: cleanTargetCode,
+      assignedRole,
+      user1Name,
+      user2Name,
+      members,
+      sharedTransactions: (updatedRoom.transactions || []).filter(
+        (t: any) => t && t.tipo === "pareja"
+      ),
+      settlementHistory: updatedRoom.settlementHistory || [],
+    });
+  } catch (err: any) {
+    console.error("Error in /api/couple/join:", err);
+    return res.status(500).json({
+      success: false,
+      error: "No se pudo vincular la cuenta compartida.",
+    });
+  }
+});
+
 app.post("/api/couple/sync", (req, res) => {
   try {
     const {
       accountCode,
       email,
       userName,
+      currentUserRole,
+      partnerName,
       sharedTransactions,
       settlementHistory,
     } = req.body || {};
 
-    const cleanCode =
-      typeof accountCode === "string" ? accountCode.trim().toUpperCase() : "";
+    const cleanCode = normalizeServerAccountCode(accountCode);
     if (!cleanCode) {
       return res
         .status(400)
@@ -2659,10 +2920,12 @@ app.post("/api/couple/sync", (req, res) => {
 
     const db = getDb();
     const now = Date.now();
+    const mappedOwnerEmail = (db.accountCodeToEmail[cleanCode] || "").toLowerCase();
     const room: UserDataPayload = db.accountsData[cleanCode] || {
       transactions: [],
       settlementHistory: [],
       members: [],
+      ownerEmail: mappedOwnerEmail || undefined,
       updatedAt: now,
     };
 
@@ -2685,7 +2948,11 @@ app.post("/api/couple/sync", (req, res) => {
             deletedAt: tx.deletedAt || prev.deletedAt,
           });
         } else {
-          txMap.set(tx.id, { ...prev, ...tx });
+          const prevTs = Number(prev.updatedAt || prev.createdAt || 0);
+          const nextTs = Number(tx.updatedAt || tx.createdAt || 0);
+          if (nextTs >= prevTs) {
+            txMap.set(tx.id, { ...prev, ...tx });
+          }
         }
       }
     }
@@ -2708,33 +2975,84 @@ app.post("/api/couple/sync", (req, res) => {
     const displayName =
       typeof userName === "string" && userName.trim()
         ? userName.trim()
-        : "Integrante";
+        : db.users[cleanEmail]?.name || "Integrante";
+
+    const resolvedOwnerEmail = (
+      room.ownerEmail ||
+      mappedOwnerEmail ||
+      members.find((m) => m.role === "user1")?.email ||
+      members[0]?.email ||
+      cleanEmail
+    ).toLowerCase();
+
+    const memberRole: "user1" | "user2" =
+      currentUserRole === "user2" || (resolvedOwnerEmail && resolvedOwnerEmail !== cleanEmail)
+        ? "user2"
+        : "user1";
 
     const existingMemberIdx = members.findIndex((m) => m.email === cleanEmail);
     if (existingMemberIdx >= 0) {
       members[existingMemberIdx] = {
         email: cleanEmail,
         name: displayName,
+        role: members[existingMemberIdx].role || memberRole,
         lastSeen: now,
       };
     } else if (members.length < 4) {
-      members.push({ email: cleanEmail, name: displayName, lastSeen: now });
+      members.push({
+        email: cleanEmail,
+        name: displayName,
+        role: memberRole,
+        lastSeen: now,
+      });
     }
+
+    const user1Member = members.find((m) => m.role === "user1" || m.email === resolvedOwnerEmail) || members[0];
+    const user2Member = members.find((m) => m.email !== user1Member?.email);
+
+    const existingUser1Name = room.profile?.user1Name;
+    const existingUser2Name = room.profile?.user2Name;
+
+    const resolvedUser1Name =
+      user1Member?.name ||
+      existingUser1Name ||
+      db.users[resolvedOwnerEmail]?.name ||
+      "Titular 1";
+
+    const genericPartnerNames = new Set(["", "Cuenta Compartida", "Fondo Ahorro", "Mi Pareja", "Mi Usuario"]);
+    const resolvedUser2Name =
+      user2Member?.name ||
+      (!genericPartnerNames.has(String(partnerName || "").trim()) ? String(partnerName).trim() : "") ||
+      (!genericPartnerNames.has(String(existingUser2Name || "").trim()) ? existingUser2Name : "") ||
+      "Cuenta Compartida";
 
     const updatedRoom: UserDataPayload = {
       ...room,
+      ownerEmail: resolvedOwnerEmail,
       transactions: Array.from(txMap.values()),
       settlementHistory: Array.from(settlementMap.values()),
       members,
+      profile: {
+        ...(room.profile || {}),
+        accountCode: cleanCode,
+        user1Name: resolvedUser1Name,
+        user2Name: resolvedUser2Name,
+      },
       updatedAt: now,
     };
 
     db.accountsData[cleanCode] = updatedRoom;
+    if (!db.accountCodeToEmail[cleanCode] && resolvedOwnerEmail && !resolvedOwnerEmail.startsWith("guest_")) {
+      db.accountCodeToEmail[cleanCode] = resolvedOwnerEmail;
+    }
     saveDb(db);
 
     return res.json({
       success: true,
       accountCode: cleanCode,
+      ownerEmail: resolvedOwnerEmail,
+      user1Name: resolvedUser1Name,
+      user2Name: resolvedUser2Name,
       sharedTransactions: updatedRoom.transactions,
       settlementHistory: updatedRoom.settlementHistory,
       members: updatedRoom.members,

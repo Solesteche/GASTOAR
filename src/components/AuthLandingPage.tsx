@@ -55,8 +55,10 @@ import {
   registerWithEmailFirebase, 
   sendVerificationEmailFirebase, 
   checkEmailVerifiedFirebase,
-  sendPasswordResetFirebase 
+  sendPasswordResetFirebase,
+  syncUserProfileToFirestore
 } from '../lib/firebase';
+import { requestUniqueAccountCode } from '../utils/accountCode';
 
 interface AuthLandingPageProps {
   initialTab?: 'login' | 'register';
@@ -165,7 +167,7 @@ export const AuthLandingPage: React.FC<AuthLandingPageProps> = ({
   const [regAccountType, setRegAccountType] = useState<'pareja' | 'individual'>('pareja');
   const [regPartnerName, setRegPartnerName] = useState<string>('');
   const [regCurrency, setRegCurrency] = useState<string>('ARS');
-  const [regAccountCode, setRegAccountCode] = useState<string>(() => 'COMPARTIDA-' + Math.floor(1000 + Math.random() * 9000));
+  const [regAccountCode, setRegAccountCode] = useState<string>('');
   const [regSelectedPlan, setRegSelectedPlan] = useState<SubscriptionPlanId>('pareja');
 
   // Email verification step state (Firebase Auth Integration)
@@ -396,20 +398,79 @@ export const AuthLandingPage: React.FC<AuthLandingPageProps> = ({
       // ignore network check error and proceed
     }
 
-    // 3. Register user in Firebase Auth and dispatch real email verification
+    // 3. Reserve a guaranteed unique account code and hold auth transition while user sees email verification step
     try {
-      await registerWithEmailFirebase(
+      const freshCode = await requestUniqueAccountCode();
+      setRegAccountCode(freshCode);
+      const pendingDraft = {
+        email: cleanEmail,
+        name: regName.trim(),
+        lastName: regLastName.trim() || undefined,
+        phone: regPhone.trim() || undefined,
+        accountType: regAccountType,
+        partnerName: regAccountType === 'pareja' ? regPartnerName.trim() : undefined,
+        currency: regCurrency,
+        accountCode: freshCode,
+        selectedPlanId: regSelectedPlan,
+      };
+      try {
+        sessionStorage.setItem('gastoar_pending_reg_email', cleanEmail);
+        localStorage.setItem('gastoar_pending_reg_draft_v1', JSON.stringify(pendingDraft));
+      } catch {}
+
+      const fbUser = await registerWithEmailFirebase(
         cleanEmail,
         regPassword,
         regName.trim(),
         regLastName.trim()
       );
+
+      // Immediately persist the user's profile to Firestore & server so even if they verify in another tab/reload, no data is ever lost
+      if (fbUser?.uid) {
+        syncUserProfileToFirestore(fbUser.uid, {
+          id: fbUser.uid,
+          email: cleanEmail,
+          name: regName.trim(),
+          lastName: regLastName.trim() || undefined,
+          phone: regPhone.trim() || undefined,
+          accountType: regAccountType,
+          partnerName: regAccountType === 'pareja' ? regPartnerName.trim() : undefined,
+          currency: regCurrency,
+          accountCode: freshCode,
+          selectedPlanId: regSelectedPlan,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          emailVerified: Boolean(fbUser.emailVerified),
+        }).catch(() => {});
+      }
+
+      fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: regName.trim(),
+          lastName: regLastName.trim() || undefined,
+          phone: regPhone.trim() || undefined,
+          email: cleanEmail,
+          password: regPassword,
+          accountType: regAccountType,
+          partnerName: regAccountType === 'pareja' ? regPartnerName.trim() : undefined,
+          currency: regCurrency,
+          accountCode: freshCode,
+          selectedPlanId: regSelectedPlan,
+        }),
+      }).catch(() => {});
+
       setIsVerifyingEmail(true);
       setVerificationFeedback({
         type: 'info',
         message: `Se envió un correo de verificación oficial a ${cleanEmail}. Abrí tu casilla para confirmarlo.`,
       });
     } catch (fbErr: any) {
+      try {
+        sessionStorage.removeItem('gastoar_pending_reg_email');
+        localStorage.removeItem('gastoar_pending_reg_draft_v1');
+      } catch {}
       console.warn('Firebase Auth registration result:', fbErr);
       const errCode = fbErr?.code || '';
       if (errCode === 'auth/email-already-in-use') {
@@ -426,8 +487,9 @@ export const AuthLandingPage: React.FC<AuthLandingPageProps> = ({
         setIsLoading(false);
         return;
       } else {
-        // Fallback or network-related notice: proceed to verification screen
-        setIsVerifyingEmail(true);
+        setErrorMsg('No se pudo crear la cuenta en este momento. Verificá tu conexión e intentá nuevamente.');
+        setIsLoading(false);
+        return;
       }
     } finally {
       setIsLoading(false);
@@ -497,6 +559,10 @@ export const AuthLandingPage: React.FC<AuthLandingPageProps> = ({
     setIsLoading(true);
     setErrorMsg('');
     try {
+      try {
+        sessionStorage.removeItem('gastoar_pending_reg_email');
+      } catch {}
+      const codeToUse = regAccountCode || (await requestUniqueAccountCode());
       const res = await onRegister({
         name: regName.trim(),
         lastName: regLastName.trim(),
@@ -506,7 +572,7 @@ export const AuthLandingPage: React.FC<AuthLandingPageProps> = ({
         accountType: regAccountType,
         partnerName: regAccountType === 'pareja' ? regPartnerName.trim() : undefined,
         currency: regCurrency,
-        accountCode: regAccountCode,
+        accountCode: codeToUse,
         selectedPlanId: regSelectedPlan,
         emailVerified: isVerified,
       });
@@ -895,7 +961,15 @@ export const AuthLandingPage: React.FC<AuthLandingPageProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => { setIsVerifyingEmail(false); setErrorMsg(''); setVerificationFeedback(null); }}
+                  onClick={() => {
+                    try {
+                      sessionStorage.removeItem('gastoar_pending_reg_email');
+                      localStorage.removeItem('gastoar_pending_reg_draft_v1');
+                    } catch {}
+                    setIsVerifyingEmail(false);
+                    setErrorMsg('');
+                    setVerificationFeedback(null);
+                  }}
                   className="hover:text-slate-200 flex items-center gap-1 cursor-pointer transition-colors"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />

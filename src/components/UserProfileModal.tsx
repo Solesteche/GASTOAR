@@ -14,14 +14,16 @@ interface UserProfileModalProps {
   profile: CoupleProfile;
   currentSubscription?: UserSubscription | null;
   activeSubscription?: UserSubscription | null;
+  partnerConnected?: boolean;
   isDarkMode?: boolean;
   onToggleDarkMode?: () => void;
   onUpdateProfile?: (newProfile: Partial<CoupleProfile>) => void;
   onUpdateAccount?: (updated: Partial<UserAccount>) => void;
   onUpdateSubscription?: (id: string, updates: Partial<UserSubscription>) => void;
-  onJoinAccount?: (code: string) => void;
+  onJoinAccount?: (code: string) => Promise<{ success: boolean; error?: string }> | void;
   onApplyDiscountCode?: (code: string) => void;
-  onLinkCoupleCode?: (code: string) => void;
+  onLinkCoupleCode?: (code: string) => Promise<{ success: boolean; error?: string }> | void;
+  onGenerateNewCode?: () => Promise<string | void> | void;
   onOpenSubscriptionsTab?: () => void;
   onOpenCloudSync?: () => void;
   onLogout: () => void;
@@ -38,9 +40,13 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   profile,
   activeSubscription,
   currentSubscription,
+  partnerConnected,
   onUpdateProfile,
   onUpdateAccount,
   onUpdateSubscription,
+  onJoinAccount,
+  onLinkCoupleCode,
+  onGenerateNewCode,
   onOpenSubscriptionsTab,
   onOpenCloudSync,
   onLogout,
@@ -79,9 +85,13 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             userAccount={userAccount}
             profile={profile}
             subscription={subscription}
+            partnerConnected={partnerConnected}
             onUpdateProfile={onUpdateProfile}
             onUpdateAccount={onUpdateAccount}
             onUpdateSubscription={onUpdateSubscription}
+            onJoinAccount={onJoinAccount}
+            onLinkCoupleCode={onLinkCoupleCode}
+            onGenerateNewCode={onGenerateNewCode}
             onSelectPlanPayment={onSelectPlanPayment}
             onNavigateToTab={(tab) => {
               onClose();

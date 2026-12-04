@@ -22,7 +22,9 @@ import {
   AlertCircle,
   Coins,
   Pencil,
-  ShieldCheck
+  ShieldCheck,
+  Link,
+  Loader2
 } from 'lucide-react';
 import {
   BillingCycle,
@@ -35,6 +37,7 @@ import {
 import { SUBSCRIPTION_PLANS } from '../../data/subscriptionPlans';
 import { MercadoPagoModal } from '../MercadoPagoModal';
 import { formatCurrency } from '../../utils/formatters';
+import { auth } from '../../lib/firebase';
 
 interface ProfileScreenProps {
   onBack?: () => void;
@@ -42,10 +45,14 @@ interface ProfileScreenProps {
   userAccount: UserAccount | null;
   profile: CoupleProfile;
   subscription?: UserSubscription | null;
+  partnerConnected?: boolean;
   onUpdateProfile?: (data: Partial<CoupleProfile>) => void;
   onUpdateAccount?: (updates: Partial<UserAccount>) => void;
   onUpdateSubscription?: (id: string, updates: Partial<UserSubscription>) => void;
   onSelectPlanPayment?: (plan: SubscriptionPlan, cycle: BillingCycle, paymentMethod?: string) => void;
+  onJoinAccount?: (code: string) => Promise<{ success: boolean; error?: string }> | void;
+  onLinkCoupleCode?: (code: string) => Promise<{ success: boolean; error?: string }> | void;
+  onGenerateNewCode?: () => Promise<string | void> | void;
   onNavigateToTab?: (tab: string) => void;
   onOpenCloudSync?: () => void;
   onLogout: () => void;
@@ -73,16 +80,28 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   userAccount,
   profile,
   subscription,
+  partnerConnected = false,
   onUpdateProfile,
   onUpdateAccount,
   onUpdateSubscription,
   onSelectPlanPayment,
+  onJoinAccount,
+  onLinkCoupleCode,
+  onGenerateNewCode,
   onLogout,
   onShowToast
 }) => {
+  const resolvedAuthName =
+    auth.currentUser?.displayName ||
+    (auth.currentUser?.email ? auth.currentUser.email.split('@')[0] : '');
+  const resolvedProfileName =
+    profile.user1Name && profile.user1Name !== 'Mi Usuario' ? profile.user1Name : '';
+
   // User editable state
   const [isEditing, setIsEditing] = useState(false);
-  const [userName, setUserName] = useState(userAccount?.name || profile.user1Name || 'Usuario');
+  const [userName, setUserName] = useState(
+    userAccount?.name || resolvedProfileName || resolvedAuthName || 'Usuario'
+  );
   const [lastName, setLastName] = useState(userAccount?.lastName || '');
   const [phone, setPhone] = useState(userAccount?.phone || '');
   const [currency, setCurrency] = useState(userAccount?.currency || profile.currency || 'ARS');
@@ -100,14 +119,20 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [mpModalPlan, setMpModalPlan] = useState<SubscriptionPlan | null>(null);
   const [mpModalCycle, setMpModalCycle] = useState<BillingCycle>('monthly');
   const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [showJoinPanel, setShowJoinPanel] = useState(false);
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [isJoining, setIsJoining] = useState(false);
+  const [joinError, setJoinError] = useState('');
+  const [isGeneratingCode, setIsGeneratingCode] = useState(false);
 
   useEffect(() => {
-    setUserName(userAccount?.name || profile.user1Name || 'Usuario');
+    setUserName(userAccount?.name || resolvedProfileName || resolvedAuthName || 'Usuario');
     setLastName(userAccount?.lastName || '');
     setPhone(userAccount?.phone || '');
     setCurrency(userAccount?.currency || profile.currency || 'ARS');
     setPartnerName(userAccount?.partnerName || profile.user2Name || '');
-  }, [userAccount, profile]);
+  }, [userAccount, profile, resolvedAuthName, resolvedProfileName]);
 
   useEffect(() => {
     if (subscription?.billingCycle) {
@@ -115,7 +140,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     }
   }, [subscription?.billingCycle]);
 
-  const userEmail = userAccount?.email || 'usuario@gastoar.com';
+  const userEmail = userAccount?.email || auth.currentUser?.email || 'usuario@gastoar.com';
   const fullName = [userName, lastName].filter(Boolean).join(' ').trim() || 'Usuario';
 
   // Resolve current plan
@@ -282,12 +307,73 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     }
   };
 
+  const activeAccountCode = profile.accountCode || userAccount?.accountCode || '';
+
   const handleCopyCode = () => {
-    const code = profile.accountCode || userAccount?.accountCode || 'COMPARTIDA-GASTOAR';
-    navigator.clipboard.writeText(code);
+    if (!activeAccountCode) {
+      onShowToast?.('Todavía no tenés un código asignado. Tocá "Nuevo código".', 'info');
+      return;
+    }
+    navigator.clipboard.writeText(activeAccountCode);
     setCopiedCode(true);
     onShowToast?.('¡Código de cuenta copiado!', 'success');
     setTimeout(() => setCopiedCode(false), 1800);
+  };
+
+  const handleCopyInviteLink = () => {
+    if (!activeAccountCode) {
+      onShowToast?.('Generá primero tu código de cuenta compartida.', 'info');
+      return;
+    }
+    const inviteUrl = `${window.location.origin}/?invite=${encodeURIComponent(activeAccountCode)}`;
+    navigator.clipboard.writeText(inviteUrl);
+    setCopiedLink(true);
+    onShowToast?.('¡Link de invitación copiado! Compartilo con tu pareja.', 'success');
+    setTimeout(() => setCopiedLink(false), 2000);
+  };
+
+  const handleGenerateNewCodeClick = async () => {
+    if (!onGenerateNewCode || isGeneratingCode) return;
+    setIsGeneratingCode(true);
+    try {
+      await onGenerateNewCode();
+    } finally {
+      setIsGeneratingCode(false);
+    }
+  };
+
+  const handleJoinSubmit = async () => {
+    const clean = joinCodeInput.trim().toUpperCase();
+    if (!clean || clean.length < 6) {
+      setJoinError('Ingresá el código que te compartió tu pareja.');
+      return;
+    }
+    const handler = onJoinAccount || onLinkCoupleCode;
+    if (!handler) {
+      setJoinError('No está disponible la vinculación en este modo.');
+      return;
+    }
+    setJoinError('');
+    setIsJoining(true);
+    try {
+      const res = await handler(clean);
+      if (res && typeof res === 'object' && !res.success) {
+        setJoinError(res.error || 'No encontramos una cuenta con ese código.');
+        return;
+      }
+      setJoinCodeInput('');
+      setJoinError('');
+      setShowJoinPanel(false);
+    } finally {
+      setIsJoining(false);
+    }
+  };
+
+  const handleSwitchDeviceRole = () => {
+    const nextRole: 'user1' | 'user2' = profile.currentUser === 'user1' ? 'user2' : 'user1';
+    onUpdateProfile?.({ currentUser: nextRole });
+    const nextLabel = nextRole === 'user1' ? (profile.user1Name || 'Titular 1') : (profile.user2Name || 'Co-titular');
+    onShowToast?.(`Dispositivo configurado como ${nextLabel}`, 'info');
   };
 
   return (
@@ -506,28 +592,134 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 </span>
               </div>
 
-              {(currentPlan.hasCoupleSync || userAccount?.accountType === 'pareja' || profile.accountCode) && (
-                <div className="py-2 flex items-center justify-between gap-2">
-                  <span className="text-slate-500 flex items-center gap-1.5">
-                    <Users className="w-3.5 h-3.5 text-slate-400" />
-                    Cuenta Compartida
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    {partnerName && (
-                      <span className="text-[11px] font-semibold text-slate-600">{partnerName} ·</span>
-                    )}
-                    <span className="text-[10px] font-mono font-bold text-purple-800 bg-purple-50 border border-purple-100 px-1.5 py-0.5 rounded-md">
-                      {profile.accountCode || userAccount?.accountCode || 'COMPARTIDA'}
+              {(currentPlan.hasCoupleSync || userAccount?.accountType === 'pareja' || activeAccountCode) && (
+                <div className="py-2.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500 flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Cuenta Compartida</span>
+                      <span
+                        className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded-md border ${
+                          partnerConnected
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-amber-50 text-amber-700 border-amber-200'
+                        }`}
+                      >
+                        {partnerConnected ? 'Vinculada' : 'Pendiente'}
+                      </span>
+                    </span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-[10px] font-mono font-bold text-purple-800 bg-purple-50 border border-purple-100 px-2 py-0.5 rounded-md truncate">
+                        {activeAccountCode || 'Sin código'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleCopyCode}
+                        className="p-1 rounded-md text-slate-400 hover:text-[#7928CA] hover:bg-purple-50 transition-colors cursor-pointer shrink-0"
+                        title="Copiar código"
+                      >
+                        {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Role & Partner quick summary */}
+                  <div className="flex items-center justify-between gap-2 text-[11px] bg-slate-50 rounded-xl px-2.5 py-1.5 border border-slate-100">
+                    <span className="text-slate-500 truncate">
+                      En este celular:{' '}
+                      <strong className="text-slate-800">
+                        {profile.currentUser === 'user2'
+                          ? profile.user2Name || 'Co-titular'
+                          : profile.user1Name || userName}
+                      </strong>
+                      {partnerName && partnerName !== 'Cuenta Compartida' ? ` · con ${partnerName}` : ''}
                     </span>
                     <button
                       type="button"
-                      onClick={handleCopyCode}
-                      className="p-1 rounded-md text-slate-400 hover:text-[#7928CA] hover:bg-purple-50 transition-colors cursor-pointer"
-                      title="Copiar código"
+                      onClick={handleSwitchDeviceRole}
+                      className="text-[10px] font-bold text-[#7928CA] hover:underline shrink-0 cursor-pointer"
                     >
-                      {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                      Cambiar rol
                     </button>
                   </div>
+
+                  {/* Actions strip: Copy link, New code, Link partner code */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleCopyInviteLink}
+                      className="flex-1 min-w-[100px] py-1.5 px-2.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-[#7928CA] text-[10px] font-bold transition-colors flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      {copiedLink ? <Check className="w-3 h-3 text-emerald-600" /> : <Link className="w-3 h-3" />}
+                      <span>{copiedLink ? 'Link copiado' : 'Copiar link'}</span>
+                    </button>
+
+                    {onGenerateNewCode && (
+                      <button
+                        type="button"
+                        disabled={isGeneratingCode}
+                        onClick={handleGenerateNewCodeClick}
+                        className="py-1.5 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-slate-700 text-[10px] font-bold transition-colors flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${isGeneratingCode ? 'animate-spin' : ''}`} />
+                        <span>Nuevo código</span>
+                      </button>
+                    )}
+
+                    {(onJoinAccount || onLinkCoupleCode) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowJoinPanel((prev) => !prev);
+                          setJoinError('');
+                        }}
+                        className={`py-1.5 px-2.5 rounded-xl text-[10px] font-bold transition-colors flex items-center justify-center gap-1 cursor-pointer ${
+                          showJoinPanel
+                            ? 'bg-indigo-600 text-white'
+                            : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700'
+                        }`}
+                      >
+                        <Users className="w-3 h-3" />
+                        <span>{showJoinPanel ? 'Cerrar' : 'Vincular pareja'}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Inline partner code linking box */}
+                  {showJoinPanel && (
+                    <div className="p-2.5 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 space-y-2 animate-in fade-in duration-150">
+                      <p className="text-[10px] font-bold text-indigo-900 leading-snug">
+                        Ingresá el código único de tu pareja para compartir gastos sin mezclar tus movimientos personales:
+                      </p>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={joinCodeInput}
+                          onChange={(e) => {
+                            setJoinCodeInput(e.target.value.toUpperCase());
+                            if (joinError) setJoinError('');
+                          }}
+                          placeholder="Ej: COMPARTIDA-AB12CD"
+                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-indigo-200 font-mono text-[11px] uppercase text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                        />
+                        <button
+                          type="button"
+                          disabled={isJoining}
+                          onClick={handleJoinSubmit}
+                          className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                        >
+                          {isJoining && <Loader2 className="w-3 h-3 animate-spin" />}
+                          <span>{isJoining ? 'Uniendo...' : 'Vincular'}</span>
+                        </button>
+                      </div>
+                      {joinError && (
+                        <p className="text-[10px] font-semibold text-rose-600 flex items-center gap-1">
+                          <AlertCircle className="w-3 h-3 shrink-0" />
+                          <span>{joinError}</span>
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 

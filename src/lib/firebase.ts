@@ -173,6 +173,24 @@ export function getReadableMonthName(mesKey: string): string {
 // usuarios -> presupuestos -> movimientos -> [mes ej. septiembre]
 // -------------------------------------------------------------
 
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object' && !(value instanceof Date)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
 /**
  * 1. USUARIOS: Guarda o sincroniza perfil del usuario
  * Path: /users/{userId}
@@ -180,19 +198,27 @@ export function getReadableMonthName(mesKey: string): string {
 export async function syncUserProfileToFirestore(userId: string, account: UserAccount): Promise<void> {
   const path = `users/${userId}`;
   try {
-    await setDoc(doc(db, 'users', userId), {
+    const rawEmail = (account.email || auth.currentUser?.email || '').trim().slice(0, 120);
+    const rawName = (account.name || auth.currentUser?.displayName || 'Usuario').trim().slice(0, 100) || 'Usuario';
+    const rawLastName = (account.lastName || '').trim().slice(0, 100);
+    const rawPhone = (account.phone || '').trim().slice(0, 30);
+    const rawCurrency = (account.currency || 'ARS').trim().slice(0, 10) || 'ARS';
+
+    await setDoc(doc(db, 'users', userId), stripUndefinedDeep({
       id: userId,
-      email: account.email || auth.currentUser?.email || '',
-      name: account.name || 'Usuario',
-      lastName: account.lastName || '',
-      phone: account.phone || '',
-      partnerName: account.partnerName || '',
-      accountType: account.accountType || 'individual',
+      email: rawEmail,
+      name: rawName,
+      lastName: rawLastName,
+      phone: rawPhone,
+      partnerName: (account.partnerName || '').trim().slice(0, 100),
+      accountType: account.accountType === 'pareja' ? 'pareja' : 'individual',
       accountCode: account.accountCode || '',
-      currency: account.currency || 'ARS',
+      selectedPlanId: account.selectedPlanId || (account.accountType === 'pareja' ? 'pareja' : 'individual'),
+      emailVerified: Boolean(account.emailVerified),
+      currency: rawCurrency,
       updatedAt: new Date().toISOString(),
       createdAt: account.createdAt ? new Date(account.createdAt).toISOString() : new Date().toISOString()
-    }, { merge: true });
+    }), { merge: true });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -297,8 +323,9 @@ export function listenToBudgets(
 export async function syncAppStateToFirestore(userId: string, state: Record<string, unknown>): Promise<void> {
   const path = `users/${userId}/estado/actual`;
   try {
+    const cleanState = stripUndefinedDeep(state || {});
     await setDoc(doc(db, 'users', userId, 'estado', 'actual'), {
-      ...state,
+      ...cleanState,
       userId,
       updatedAt: serverTimestamp(),
     }, { merge: true });

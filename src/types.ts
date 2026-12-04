@@ -46,6 +46,7 @@ export interface Transaction {
   notas?: string;
   comprobanteUrl?: string;
   createdAt?: number;
+  updatedAt?: number;
   learnedPreferenceApplied?: boolean;
   learnedMerchantId?: string;
   walletId?: string;

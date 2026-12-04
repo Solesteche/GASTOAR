@@ -10,7 +10,9 @@ import {
   Download, 
   Upload, 
   Scale,
-  Coins
+  Coins,
+  Loader2,
+  AlertCircle
 } from 'lucide-react';
 import { CoupleProfile, SplitType, Transaction } from '../types';
 
@@ -18,9 +20,10 @@ interface CoupleSettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   profile: CoupleProfile;
+  partnerConnected?: boolean;
   onUpdateProfile: (newProfile: Partial<CoupleProfile>) => void;
-  onJoinAccount: (code: string) => void;
-  onGenerateNewCode: () => void;
+  onJoinAccount: (code: string) => Promise<{ success: boolean; error?: string }> | void;
+  onGenerateNewCode: () => Promise<string | void> | void;
   onShowToast: (msg: string, type: 'success' | 'error' | 'info') => void;
   transactions: Transaction[];
   onImportData: (data: { transactions: Transaction[]; profile: CoupleProfile }) => void;
@@ -30,6 +33,7 @@ export const CoupleSettingsModal: React.FC<CoupleSettingsModalProps> = ({
   isOpen,
   onClose,
   profile,
+  partnerConnected = false,
   onUpdateProfile,
   onJoinAccount,
   onGenerateNewCode,
@@ -45,6 +49,9 @@ export const CoupleSettingsModal: React.FC<CoupleSettingsModalProps> = ({
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [copied, setCopied] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [isJoining, setIsJoining] = useState(false);
+  const [joinError, setJoinError] = useState('');
+  const [isGeneratingCode, setIsGeneratingCode] = useState(false);
 
   useEffect(() => {
     setUser1Name(profile.user1Name);
@@ -74,8 +81,8 @@ export const CoupleSettingsModal: React.FC<CoupleSettingsModalProps> = ({
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
     onUpdateProfile({
-      user1Name: user1Name.trim() || 'Sol',
-      user2Name: user2Name.trim() || 'Martín',
+      user1Name: user1Name.trim() || profile.user1Name || 'Titular 1',
+      user2Name: user2Name.trim() || profile.user2Name || 'Titular 2',
       currentUser,
       currency,
       defaultSplit,
@@ -84,13 +91,37 @@ export const CoupleSettingsModal: React.FC<CoupleSettingsModalProps> = ({
     onClose();
   };
 
-  const handleJoin = () => {
-    if (!joinCodeInput.trim()) {
-      onShowToast('Ingresa un código de cuenta válido', 'error');
+  const handleJoin = async () => {
+    const clean = joinCodeInput.trim().toUpperCase();
+    if (!clean || clean.length < 6) {
+      const msg = 'Ingresá un código de cuenta válido.';
+      setJoinError(msg);
+      onShowToast(msg, 'error');
       return;
     }
-    onJoinAccount(joinCodeInput.trim().toUpperCase());
-    setJoinCodeInput('');
+
+    setJoinError('');
+    setIsJoining(true);
+    try {
+      const res = await onJoinAccount(clean);
+      if (res && typeof res === 'object' && !res.success) {
+        setJoinError(res.error || 'No se pudo vincular con ese código.');
+        return;
+      }
+      setJoinCodeInput('');
+      setJoinError('');
+    } finally {
+      setIsJoining(false);
+    }
+  };
+
+  const handleGenerateCodeClick = async () => {
+    setIsGeneratingCode(true);
+    try {
+      await onGenerateNewCode();
+    } finally {
+      setIsGeneratingCode(false);
+    }
   };
 
   const handleExportJson = () => {
@@ -163,8 +194,14 @@ export const CoupleSettingsModal: React.FC<CoupleSettingsModalProps> = ({
                 <Scale className="w-3.5 h-3.5 text-amber-700" />
                 <span>Código de tu Cuenta Compartida</span>
               </span>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                Activa
+              <span
+                className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                  partnerConnected
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {partnerConnected ? 'Pareja vinculada' : 'Esperando pareja'}
               </span>
             </div>
 
@@ -206,25 +243,37 @@ export const CoupleSettingsModal: React.FC<CoupleSettingsModalProps> = ({
               <span>Vincular con la Cuenta de tu Pareja</span>
             </h4>
             <p className="text-[11px] text-slate-500">
-              Ingresa el código que te compartió para ver los mismos gastos en ambos celulares o computadoras.
+              Ingresa el código que te compartió para ver los mismos gastos compartidos en ambos celulares o computadoras.
             </p>
 
             <div className="flex items-center space-x-2">
               <input
                 type="text"
                 value={joinCodeInput}
-                onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                placeholder="Ej: COMPARTIDA-9821"
+                onChange={(e) => {
+                  setJoinCodeInput(e.target.value.toUpperCase());
+                  if (joinError) setJoinError('');
+                }}
+                placeholder="Ej: COMPARTIDA-AB12CD"
                 className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl font-mono uppercase text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none"
               />
               <button
                 type="button"
+                disabled={isJoining}
                 onClick={handleJoin}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition-all shrink-0 active:scale-95"
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-bold rounded-xl transition-all shrink-0 active:scale-95 flex items-center gap-1.5 cursor-pointer"
               >
-                Vincular
+                {isJoining && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isJoining ? 'Vinculando...' : 'Vincular'}</span>
               </button>
             </div>
+
+            {joinError && (
+              <p className="text-[11px] text-rose-600 font-semibold flex items-center gap-1">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>{joinError}</span>
+              </p>
+            )}
           </div>
 
           {/* Edit Partner Names & Active Device Profile */}
@@ -335,11 +384,12 @@ export const CoupleSettingsModal: React.FC<CoupleSettingsModalProps> = ({
             <div className="flex items-center justify-between pt-2">
               <button
                 type="button"
-                onClick={onGenerateNewCode}
-                className="text-slate-500 hover:text-indigo-600 text-[11px] font-semibold flex items-center gap-1"
+                disabled={isGeneratingCode}
+                onClick={handleGenerateCodeClick}
+                className="text-slate-500 hover:text-indigo-600 disabled:opacity-60 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Generar nuevo código aleatorio</span>
+                <RefreshCw className={`w-3.5 h-3.5 ${isGeneratingCode ? 'animate-spin' : ''}`} />
+                <span>{isGeneratingCode ? 'Generando código...' : 'Generar nuevo código aleatorio'}</span>
               </button>
 
               <button
