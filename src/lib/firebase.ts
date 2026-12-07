@@ -910,11 +910,16 @@ export async function ensureOrSyncCoupleRoomInFirestore(params: {
       members.find((m) => m.role === 'user1') ||
       members.find((m) => m.uid === existing.ownerUid) ||
       members[0];
-    const user2Member =
-      members.find((m) => m.role === 'user2') ||
-      members.find((m) =>
-        user1Member?.uid ? m.uid !== user1Member.uid : m.email !== user1Member?.email,
+    const isSameMember = (a?: CoupleRoomMember, b?: CoupleRoomMember) =>
+      Boolean(
+        a &&
+          b &&
+          ((a.uid && b.uid && a.uid === b.uid) ||
+            (a.email && b.email && a.email.toLowerCase() === b.email.toLowerCase())),
       );
+    const user2Member =
+      members.find((m) => !isSameMember(m, user1Member) && m.role === 'user2') ||
+      members.find((m) => !isSameMember(m, user1Member));
 
     const resolvedUser1Name = (
       user1Member?.name ||
@@ -922,10 +927,22 @@ export async function ensureOrSyncCoupleRoomInFirestore(params: {
       'Titular 1'
     ).slice(0, 100);
     const cleanPartnerParam = (params.partnerName || '').trim();
+    const safePartnerParam =
+      cleanPartnerParam &&
+      !GENERIC_PARTNER_LABELS.has(cleanPartnerParam) &&
+      cleanPartnerParam.toLowerCase() !== resolvedUser1Name.toLowerCase()
+        ? cleanPartnerParam
+        : '';
+    const safeExistingUser2 =
+      existing.user2Name &&
+      !GENERIC_PARTNER_LABELS.has(existing.user2Name) &&
+      existing.user2Name.trim().toLowerCase() !== resolvedUser1Name.toLowerCase()
+        ? existing.user2Name
+        : '';
     const resolvedUser2Name = (
       user2Member?.name ||
-      (!GENERIC_PARTNER_LABELS.has(cleanPartnerParam) ? cleanPartnerParam : '') ||
-      (!GENERIC_PARTNER_LABELS.has(existing.user2Name || '') ? existing.user2Name : '') ||
+      safePartnerParam ||
+      safeExistingUser2 ||
       'Cuenta Compartida'
     ).slice(0, 100);
 
@@ -1120,7 +1137,9 @@ export async function joinCoupleRoomInFirestore(params: {
     }
 
     const ownerMember =
-      members.find((m) => m.uid === room.ownerUid || m.role === 'user1') || members[0];
+      members.find((m) => m.role === 'user1') ||
+      members.find((m) => m.uid === room.ownerUid) ||
+      members[0];
     const partnerMember = members.find((m) =>
       ownerMember?.uid ? m.uid !== ownerMember.uid : m.email !== ownerMember?.email,
     );
@@ -1129,7 +1148,10 @@ export async function joinCoupleRoomInFirestore(params: {
     const user2Name = (
       assignedRole === 'user2'
         ? joinName
-        : partnerMember?.name || room.user2Name || 'Cuenta Compartida'
+        : partnerMember?.name ||
+          (room.user2Name && room.user2Name.trim().toLowerCase() !== user1Name.toLowerCase()
+            ? room.user2Name
+            : 'Cuenta Compartida')
     ).slice(0, 100);
 
     await updateDoc(

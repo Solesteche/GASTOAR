@@ -120,6 +120,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   // ── Reset al abrir ────────────────────────────────────────────────────────
   useEffect(() => {
+    if (!isOpen) return;
     if (editingTransaction) {
       const isInc = editingTransaction.tipoTransaccion === 'ingreso';
       setTipoTransaccion(isInc ? 'ingreso' : 'gasto');
@@ -189,7 +190,15 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     // ─── FIX 3: limpiar errores al abrir ─────────────────────────────────
     setFormErrors({});
     setIsSubmitting(false);
-  }, [editingTransaction, isOpen, categoryMap, profile, initialIsCuotas, initialTransactionType, activeMode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingTransaction, isOpen, initialIsCuotas, initialTransactionType, activeMode]);
+
+  const user1DisplayName = (profile.user1Name || 'Titular 1').trim() || 'Titular 1';
+  const rawUser2Name = (profile.user2Name || 'Pareja').trim() || 'Pareja';
+  const user2DisplayName =
+    rawUser2Name.toLowerCase() === user1DisplayName.toLowerCase()
+      ? 'Pareja'
+      : rawUser2Name;
 
   const handleReceiptFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -566,7 +575,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     <button key={u} type="button" onClick={() => setPagadoPor(u)}
                       className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-2 ${pagadoPor === u ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
                     >
-                      <User className="w-3.5 h-3.5" /><span>{u === 'user1' ? profile.user1Name : profile.user2Name}</span>
+                      <User className="w-3.5 h-3.5" /><span>{u === 'user1' ? user1DisplayName : user2DisplayName}</span>
                     </button>
                   ))}
                 </div>
@@ -782,7 +791,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       <button key={u} type="button" onClick={() => setPagadoPor(u)}
                         className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-all flex items-center justify-center gap-1.5 ${pagadoPor === u ? (u === 'user1' ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-pink-600 text-white border-pink-600 shadow-xs') : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
                       >
-                        <User className="w-3.5 h-3.5" /><span>{u === 'user1' ? profile.user1Name : profile.user2Name}</span>
+                        <User className="w-3.5 h-3.5" /><span>{u === 'user1' ? user1DisplayName : user2DisplayName}</span>
                       </button>
                     ))}
                   </div>
@@ -793,15 +802,15 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                         <button key={st} type="button" onClick={() => setSplitType(st)}
                           className={`py-1.5 px-2 rounded-lg font-semibold border text-center transition-all ${splitType === st ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
                         >
-                          {st === '50_50' ? '50 / 50 (Mitad)' : st === '60_40' ? '60 / 40' : st === '70_30' ? '70 / 30' : st === '100_user1' ? `100% ${profile.user1Name}` : st === '100_user2' ? `100% ${profile.user2Name}` : 'Personalizado %'}
+                          {st === '50_50' ? '50 / 50 (Mitad)' : st === '60_40' ? '60 / 40' : st === '70_30' ? '70 / 30' : st === '100_user1' ? `100% ${user1DisplayName}` : st === '100_user2' ? `100% ${user2DisplayName}` : 'Personalizado %'}
                         </button>
                       ))}
                     </div>
                     {splitType === 'custom_percent' && (
                       <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-2 mt-2">
                         <div className="flex justify-between text-xs font-bold text-slate-800">
-                          <span>{profile.user1Name}: {user1Percent}%</span>
-                          <span>{profile.user2Name}: {user2Percent}%</span>
+                          <span>{user1DisplayName}: {user1Percent}%</span>
+                          <span>{user2DisplayName}: {user2Percent}%</span>
                         </div>
                         <input type="range" min="0" max="100" value={user1Percent} onChange={(e) => handlePercent1Change(parseInt(e.target.value))} className="w-full accent-pink-600 cursor-pointer" />
                       </div>
@@ -821,7 +830,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       <button key={u} type="button" onClick={() => setPagadoPor(u)}
                         className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-all ${pagadoPor === u ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-200'}`}
                       >
-                        {u === 'user1' ? profile.user1Name : profile.user2Name}
+                        {u === 'user1' ? user1DisplayName : user2DisplayName}
                       </button>
                     ))}
                   </div>

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gastoar-v18';
+const CACHE_NAME = 'gastoar-v19';
 const APP_SHELL = ['/', '/manifest.webmanifest', '/gastoar-icon-192.png', '/gastoar-icon-512.png'];
 
 self.addEventListener('install', (event) => {
