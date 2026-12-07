@@ -182,7 +182,8 @@ import {
   ensureOrSyncCoupleRoomInFirestore,
   joinCoupleRoomInFirestore,
   listenToCoupleRoomInFirestore,
-  CoupleRoomMember
+  CoupleRoomMember,
+  testConnection
 } from './lib/firebase';
 import { 
   BillingCycle,
@@ -362,6 +363,11 @@ export default function App() {
     return null;
   });
 
+  // Validate Firestore connectivity once on boot
+  useEffect(() => {
+    testConnection().catch(() => {});
+  }, []);
+
   // Global Session Persistence via Firebase onAuthStateChanged
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -430,8 +436,35 @@ export default function App() {
             } catch {}
           }
 
-          if (profileFromDb || serverAcc || pendingDraft) {
+          const stored = getStoredAccount();
+          const storedMatch: Partial<UserAccount> | null =
+            stored &&
+            (stored.id === user.uid ||
+              (stored.email && userEmail && stored.email.toLowerCase() === userEmail))
+              ? stored
+              : null;
+
+          let stateProfileFallback: Partial<UserAccount> | null = null;
+          if (!profileFromDb) {
+            try {
+              const cloudState = await getAppStateFromFirestore(user.uid);
+              const cloudProf = cloudState?.profile as CoupleProfile | undefined;
+              if (cloudProf?.accountCode && !isPlaceholderAccountCode(cloudProf.accountCode, userEmail)) {
+                stateProfileFallback = {
+                  accountCode: normalizeAccountCode(cloudProf.accountCode),
+                  name: cloudProf.user1Name || undefined,
+                  partnerName: cloudProf.user2Name && cloudProf.user2Name !== 'Cuenta Compartida' ? cloudProf.user2Name : undefined,
+                  currency: cloudProf.currency || undefined,
+                  accountType: cloudProf.defaultSplit === '100_user1' ? 'individual' : 'pareja',
+                };
+              }
+            } catch {}
+          }
+
+          if (profileFromDb || serverAcc || pendingDraft || storedMatch || stateProfileFallback) {
             const mergedBase: Partial<UserAccount> = {
+              ...(storedMatch || {}),
+              ...(stateProfileFallback || {}),
               ...(serverAcc || {}),
               ...(profileFromDb || {}),
               ...(pendingDraft || {}),
@@ -443,27 +476,30 @@ export default function App() {
               needsRepair = true;
             }
             const resolvedName =
-              (pendingDraft?.name || profileFromDb?.name || serverAcc?.name || user.displayName || '').trim() ||
+              (pendingDraft?.name || profileFromDb?.name || serverAcc?.name || storedMatch?.name || stateProfileFallback?.name || user.displayName || '').trim() ||
               (userEmail ? userEmail.split('@')[0] : 'Usuario');
             const hydrated: UserAccount = {
               ...(mergedBase as UserAccount),
               id: user.uid,
               email: (mergedBase.email || user.email || '').trim().toLowerCase(),
               name: resolvedName,
-              lastName: pendingDraft?.lastName || profileFromDb?.lastName || serverAcc?.lastName || undefined,
-              phone: pendingDraft?.phone || profileFromDb?.phone || serverAcc?.phone || undefined,
-              partnerName: pendingDraft?.partnerName || profileFromDb?.partnerName || serverAcc?.partnerName || undefined,
+              lastName: pendingDraft?.lastName || profileFromDb?.lastName || serverAcc?.lastName || storedMatch?.lastName || undefined,
+              phone: pendingDraft?.phone || profileFromDb?.phone || serverAcc?.phone || storedMatch?.phone || undefined,
+              partnerName: pendingDraft?.partnerName || profileFromDb?.partnerName || serverAcc?.partnerName || storedMatch?.partnerName || stateProfileFallback?.partnerName || undefined,
               accountCode: resolvedCode,
               accountType:
                 pendingDraft?.accountType ||
                 profileFromDb?.accountType ||
                 serverAcc?.accountType ||
+                storedMatch?.accountType ||
+                stateProfileFallback?.accountType ||
                 'individual',
               selectedPlanId:
                 pendingDraft?.selectedPlanId ||
                 profileFromDb?.selectedPlanId ||
                 serverAcc?.selectedPlanId ||
-                ((pendingDraft?.accountType || profileFromDb?.accountType || serverAcc?.accountType) === 'pareja'
+                storedMatch?.selectedPlanId ||
+                ((pendingDraft?.accountType || profileFromDb?.accountType || serverAcc?.accountType || storedMatch?.accountType) === 'pareja'
                   ? 'pareja'
                   : 'individual'),
               currency: mergedBase.currency || 'ARS',
@@ -2396,9 +2432,10 @@ export default function App() {
       }
 
       if (!resolvedResult?.success) {
-        const errMsg =
-          resolvedResult?.error ||
-          'No encontramos una cuenta compartida con ese código. Verificá que esté bien escrito y que tu pareja haya iniciado sesión al menos una vez en la app.';
+        const errMsg = !auth.currentUser?.uid
+          ? 'Tu sesión en la nube no está activa. Cerrá sesión, volvé a ingresar con tu correo o Google y reintentá vincular.'
+          : (resolvedResult?.error ||
+            'No encontramos una cuenta compartida con ese código. Verificá que esté bien escrito y que tu pareja haya iniciado sesión al menos una vez en la app.');
         showToast(errMsg, 'error');
         return { success: false, error: errMsg };
       }
