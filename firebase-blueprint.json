@@ -226,12 +226,92 @@
         }
       },
       "required": ["id", "userId", "mesKey", "concepto", "monto", "categoria", "fecha"]
+    },
+    "AppState": {
+      "title": "AppState",
+      "description": "Estado sincronizado del usuario (perfil, categorías, metas, vencimientos, suscripciones y billeteras)",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID del usuario propietario"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp de última actualización"
+        }
+      },
+      "required": ["userId"]
+    },
+    "CoupleRoom": {
+      "title": "CoupleRoom",
+      "description": "Sala compartida del Plan Dúo identificada por código único COMPARTIDA-XXXXXX para vincular dos dispositivos o cuentas y sincronizar gastos compartidos",
+      "type": "object",
+      "properties": {
+        "accountCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Código único de vinculación (ej. COMPARTIDA-8WNEBA)"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID del usuario creador de la sala"
+        },
+        "ownerEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 120,
+          "description": "Correo electrónico del creador de la sala"
+        },
+        "user1Name": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Nombre del titular 1"
+        },
+        "user2Name": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Nombre del titular 2 o pareja vinculada"
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Lista acotada de UIDs vinculados a la sala (máximo 4)"
+        },
+        "members": {
+          "type": "array",
+          "description": "Detalle de integrantes de la sala (máximo 4)"
+        },
+        "sharedTransactions": {
+          "type": "array",
+          "description": "Movimientos compartidos (tipo pareja) de la sala"
+        },
+        "settlementHistory": {
+          "type": "array",
+          "description": "Historial de liquidaciones compartidas"
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Timestamp de creación de la sala"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp de última actualización"
+        }
+      },
+      "required": ["accountCode", "ownerUid", "memberUids", "members", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": "UserProfile",
       "description": "Colección raíz de usuarios y configuración de perfil"
+    },
+    "/users/{userId}/estado/{stateId}": {
+      "schema": "AppState",
+      "description": "Estado completo de configuración del usuario en la nube"
     },
     "/users/{userId}/presupuestos/{budgetId}": {
       "schema": "UserBudget",
@@ -244,6 +324,10 @@
     "/users/{userId}/movimientos/{mesKey}/items/{movimientoId}": {
       "schema": "MovementItem",
       "description": "Movimientos individuales cargados bajo el mes correspondiente"
+    },
+    "/parejas/{accountCode}": {
+      "schema": "CoupleRoom",
+      "description": "Salas compartidas Plan Dúo accesibles por código único entre dispositivos vinculados"
     }
   }
 }

@@ -178,7 +178,11 @@ import {
   getAppStateFromFirestore,
   syncAppStateToFirestore,
   listenToAppState,
-  listenToMonthMovements
+  listenToMonthMovements,
+  ensureOrSyncCoupleRoomInFirestore,
+  joinCoupleRoomInFirestore,
+  listenToCoupleRoomInFirestore,
+  CoupleRoomMember
 } from './lib/firebase';
 import { 
   BillingCycle,
@@ -1499,7 +1503,7 @@ export default function App() {
     isDemoMode,
   ]);
 
-  // Real-time Shared Couple Room Sync (/api/couple/sync) — merges only 'pareja' movements & settlements
+  // Real-time Shared Couple Room Sync (Firestore /parejas/{accountCode} + /api/couple/sync mirror)
   const sharedSyncRef = useRef<{ txs: Transaction[]; settlements: SettlementRecord[] }>({
     txs: [],
     settlements: [],
@@ -1511,6 +1515,100 @@ export default function App() {
     };
   }, [transactions, settlementHistory]);
 
+  const sharedRoomSignature = useMemo(() => {
+    const shared = transactions.filter(t => t.tipo === 'pareja');
+    const latestTxTs = shared.reduce(
+      (max, t) => Math.max(max, Number(t.deletedAt || 0), Number(t.updatedAt || t.createdAt || 0)),
+      0,
+    );
+    return `${shared.length}:${latestTxTs}:${settlementHistory.length}`;
+  }, [transactions, settlementHistory]);
+
+  const applyCoupleRoomSnapshot = (payload: {
+    members?: CoupleRoomMember[];
+    user1Name?: string;
+    user2Name?: string;
+    sharedTransactions?: Transaction[];
+    settlementHistory?: SettlementRecord[];
+  }) => {
+    const members = Array.isArray(payload.members) ? payload.members : [];
+    const myUid = auth.currentUser?.uid || '';
+    const myEmail = (currentUserAccount?.email || auth.currentUser?.email || '').trim().toLowerCase();
+    const otherMember = members.find((m) =>
+      myUid && m.uid ? m.uid !== myUid : Boolean(m.email && m.email !== myEmail),
+    );
+    setPartnerConnected(Boolean(otherMember || members.length >= 2));
+
+    const genericNames = new Set([
+      '',
+      'Cuenta Compartida',
+      'Fondo Ahorro',
+      'Mi Pareja',
+      'Mi Usuario',
+      'Titular 1',
+      'Pareja',
+      'Integrante',
+    ]);
+    if (profile.currentUser === 'user1') {
+      const remotePartnerName = otherMember?.name || payload.user2Name;
+      if (remotePartnerName && !genericNames.has(remotePartnerName) && genericNames.has(profile.user2Name)) {
+        setProfile(prev => ({ ...prev, user2Name: remotePartnerName }));
+      }
+    } else {
+      const remoteOwnerName = otherMember?.name || payload.user1Name;
+      if (remoteOwnerName && !genericNames.has(remoteOwnerName) && genericNames.has(profile.user1Name)) {
+        setProfile(prev => ({ ...prev, user1Name: remoteOwnerName }));
+      }
+    }
+
+    if (Array.isArray(payload.sharedTransactions)) {
+      setTransactions(prev => {
+        const privateTxs = prev.filter(t => t.tipo !== 'pareja');
+        const sharedMap = new Map<string, Transaction>();
+        prev.filter(t => t.tipo === 'pareja').forEach(t => sharedMap.set(t.id, t));
+
+        let changed = false;
+        for (const remoteTx of payload.sharedTransactions as Transaction[]) {
+          if (!remoteTx?.id || remoteTx.tipo !== 'pareja') continue;
+          const localTx = sharedMap.get(remoteTx.id);
+          if (!localTx) {
+            sharedMap.set(remoteTx.id, remoteTx);
+            changed = true;
+          } else if (remoteTx.deletedAt && !localTx.deletedAt) {
+            sharedMap.set(remoteTx.id, { ...localTx, deletedAt: remoteTx.deletedAt });
+            changed = true;
+          } else {
+            const localTs = Number(localTx.updatedAt || localTx.createdAt || 0);
+            const remoteTs = Number(remoteTx.updatedAt || remoteTx.createdAt || 0);
+            if (remoteTs > localTs) {
+              sharedMap.set(remoteTx.id, { ...localTx, ...remoteTx });
+              changed = true;
+            }
+          }
+        }
+        if (!changed) return prev;
+        const merged = [...privateTxs, ...Array.from(sharedMap.values())];
+        merged.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
+        return merged;
+      });
+    }
+
+    if (Array.isArray(payload.settlementHistory)) {
+      setSettlementHistory(prev => {
+        const map = new Map<string, SettlementRecord>();
+        prev.forEach(s => map.set(s.id, s));
+        let changed = false;
+        for (const st of payload.settlementHistory as SettlementRecord[]) {
+          if (st?.id && !map.has(st.id)) {
+            map.set(st.id, st);
+            changed = true;
+          }
+        }
+        return changed ? Array.from(map.values()) : prev;
+      });
+    }
+  };
+
   useEffect(() => {
     const cleanCode = normalizeAccountCode(profile?.accountCode);
     if (!isAuthenticated || isDemoMode || !cleanCode || isPlaceholderAccountCode(cleanCode, currentUserAccount?.email)) {
@@ -1518,104 +1616,103 @@ export default function App() {
     }
 
     let isCancelled = false;
-    const syncCoupleRoom = async () => {
+    const myEmail = currentUserAccount?.email || auth.currentUser?.email || '';
+    const myName =
+      (profile.currentUser === 'user2' ? profile.user2Name : profile.user1Name) ||
+      currentUserAccount?.name ||
+      'Integrante';
+    const myPartnerName =
+      profile.currentUser === 'user2' ? profile.user1Name : profile.user2Name;
+
+    const syncCoupleRoom = async (forceWrite = false) => {
       try {
+        // 1. Firestore primary cloud sync (/parejas/{accountCode}) — works across all devices/containers
+        if (auth.currentUser?.uid) {
+          const fsRoom = await ensureOrSyncCoupleRoomInFirestore({
+            accountCode: cleanCode,
+            userUid: auth.currentUser.uid,
+            userEmail: myEmail,
+            userName: myName,
+            currentUserRole: profile.currentUser,
+            partnerName: myPartnerName,
+            sharedTransactions: sharedSyncRef.current.txs,
+            settlementHistory: sharedSyncRef.current.settlements,
+            forceWrite,
+          }).catch(() => null);
+
+          if (fsRoom && !isCancelled) {
+            applyCoupleRoomSnapshot(fsRoom);
+          }
+        }
+
+        // 2. Express API mirror (/api/couple/sync) for local/server fallback
         const res = await fetch('/api/couple/sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             accountCode: cleanCode,
-            email: currentUserAccount?.email || '',
-            userName:
-              profile.currentUser === 'user2' ? profile.user2Name : profile.user1Name,
+            email: myEmail,
+            userName: myName,
             currentUserRole: profile.currentUser,
-            partnerName:
-              profile.currentUser === 'user2' ? profile.user1Name : profile.user2Name,
+            partnerName: myPartnerName,
             sharedTransactions: sharedSyncRef.current.txs,
             settlementHistory: sharedSyncRef.current.settlements,
           }),
         });
         if (!res.ok || isCancelled) return;
+        const ct = res.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) return;
         const json = await res.json();
         if (!json?.success || isCancelled) return;
-
-        const members: Array<{ email: string; name: string; role?: 'user1' | 'user2'; lastSeen: number }> =
-          Array.isArray(json.members) ? json.members : [];
-        const myEmail = (currentUserAccount?.email || '').trim().toLowerCase();
-        const otherMember = members.find(m => m.email && m.email !== myEmail);
-        setPartnerConnected(Boolean(otherMember || members.length >= 2));
-
-        const genericNames = new Set(['', 'Cuenta Compartida', 'Fondo Ahorro', 'Mi Pareja', 'Mi Usuario', 'Titular 1']);
-        if (profile.currentUser === 'user1') {
-          const remotePartnerName = otherMember?.name || json.user2Name;
-          if (remotePartnerName && !genericNames.has(remotePartnerName) && genericNames.has(profile.user2Name)) {
-            setProfile(prev => ({ ...prev, user2Name: remotePartnerName }));
-          }
-        } else {
-          const remoteOwnerName = otherMember?.name || json.user1Name;
-          if (remoteOwnerName && !genericNames.has(remoteOwnerName) && genericNames.has(profile.user1Name)) {
-            setProfile(prev => ({ ...prev, user1Name: remoteOwnerName }));
-          }
-        }
-
-        if (Array.isArray(json.sharedTransactions)) {
-          setTransactions(prev => {
-            const privateTxs = prev.filter(t => t.tipo !== 'pareja');
-            const sharedMap = new Map<string, Transaction>();
-            prev.filter(t => t.tipo === 'pareja').forEach(t => sharedMap.set(t.id, t));
-
-            let changed = false;
-            for (const remoteTx of json.sharedTransactions as Transaction[]) {
-              if (!remoteTx?.id) continue;
-              const localTx = sharedMap.get(remoteTx.id);
-              if (!localTx) {
-                sharedMap.set(remoteTx.id, remoteTx);
-                changed = true;
-              } else if (remoteTx.deletedAt && !localTx.deletedAt) {
-                sharedMap.set(remoteTx.id, { ...localTx, deletedAt: remoteTx.deletedAt });
-                changed = true;
-              } else {
-                const localTs = Number(localTx.updatedAt || localTx.createdAt || 0);
-                const remoteTs = Number(remoteTx.updatedAt || remoteTx.createdAt || 0);
-                if (remoteTs > localTs) {
-                  sharedMap.set(remoteTx.id, { ...localTx, ...remoteTx });
-                  changed = true;
-                }
-              }
-            }
-            if (!changed) return prev;
-            const merged = [...privateTxs, ...Array.from(sharedMap.values())];
-            merged.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
-            return merged;
-          });
-        }
-
-        if (Array.isArray(json.settlementHistory)) {
-          setSettlementHistory(prev => {
-            const map = new Map<string, SettlementRecord>();
-            prev.forEach(s => map.set(s.id, s));
-            let changed = false;
-            for (const st of json.settlementHistory as SettlementRecord[]) {
-              if (st?.id && !map.has(st.id)) {
-                map.set(st.id, st);
-                changed = true;
-              }
-            }
-            return changed ? Array.from(map.values()) : prev;
-          });
-        }
+        applyCoupleRoomSnapshot(json);
       } catch {
         // Silent background sync resilience
       }
     };
 
     syncCoupleRoom();
-    const intervalId = window.setInterval(syncCoupleRoom, 12000);
+
+    // Real-time Firestore listener so linked partner movements arrive instantaneously
+    const unsubscribeRoom = auth.currentUser?.uid
+      ? listenToCoupleRoomInFirestore(cleanCode, (room) => {
+          if (!room || isCancelled) return;
+          applyCoupleRoomSnapshot(room);
+        })
+      : () => {};
+
+    const intervalId = window.setInterval(() => syncCoupleRoom(false), 15000);
     return () => {
       isCancelled = true;
+      unsubscribeRoom();
       window.clearInterval(intervalId);
     };
-  }, [isAuthenticated, isDemoMode, profile.accountCode, profile.currentUser, profile.user1Name, profile.user2Name, currentUserAccount?.email]);
+  }, [isAuthenticated, isDemoMode, profile.accountCode, profile.currentUser, profile.user1Name, profile.user2Name, currentUserAccount?.email, auth.currentUser?.uid]);
+
+  // Debounced push to shared room immediately after adding/editing/deleting shared ('pareja') transactions or settlements
+  useEffect(() => {
+    const cleanCode = normalizeAccountCode(profile?.accountCode);
+    if (!isAuthenticated || isDemoMode || !cleanCode || isPlaceholderAccountCode(cleanCode, currentUserAccount?.email)) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (auth.currentUser?.uid) {
+        ensureOrSyncCoupleRoomInFirestore({
+          accountCode: cleanCode,
+          userUid: auth.currentUser.uid,
+          userEmail: currentUserAccount?.email || auth.currentUser.email || '',
+          userName:
+            (profile.currentUser === 'user2' ? profile.user2Name : profile.user1Name) ||
+            currentUserAccount?.name ||
+            'Integrante',
+          currentUserRole: profile.currentUser,
+          partnerName: profile.currentUser === 'user2' ? profile.user1Name : profile.user2Name,
+          sharedTransactions: sharedSyncRef.current.txs,
+          settlementHistory: sharedSyncRef.current.settlements,
+        }).catch(() => {});
+      }
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [sharedRoomSignature, isAuthenticated, isDemoMode, profile.accountCode]);
 
   // Subscription Handlers
   const handleUpdateSubscription = (id: string, updates: Partial<UserSubscription>) => {
@@ -2194,6 +2291,19 @@ export default function App() {
     if (currentUserAccount) {
       await handleUpdateAccount({ accountCode: newCode, accountType: currentUserAccount.accountType });
     }
+    if (auth.currentUser?.uid && !isDemoMode) {
+      await ensureOrSyncCoupleRoomInFirestore({
+        accountCode: newCode,
+        userUid: auth.currentUser.uid,
+        userEmail: currentUserAccount?.email || auth.currentUser.email || '',
+        userName: currentUserAccount?.name || profile.user1Name || 'Usuario',
+        currentUserRole: 'user1',
+        partnerName: profile.user2Name,
+        sharedTransactions: sharedSyncRef.current.txs,
+        settlementHistory: sharedSyncRef.current.settlements,
+        forceWrite: true,
+      }).catch(() => {});
+    }
     showToast(`Nuevo código único asignado: ${newCode}`, 'success');
     return newCode;
   };
@@ -2206,40 +2316,106 @@ export default function App() {
       return { success: false, error: msg };
     }
 
-    try {
-      const res = await fetch('/api/couple/join', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          targetCode: cleanCode,
-          email: currentUserAccount?.email || '',
-          userName: currentUserAccount?.name || profile.user1Name || 'Integrante',
-          currentAccountCode: profile.accountCode,
-        }),
-      });
-      const contentType = res.headers.get('content-type') || '';
-      const json = contentType.includes('application/json') ? await res.json() : null;
+    const currentNormalized = normalizeAccountCode(profile.accountCode);
+    if (currentNormalized && cleanCode === currentNormalized) {
+      const msg = 'Ese es tu propio código actual. Pedile a tu pareja el código de su perfil para vincularse.';
+      showToast(msg, 'error');
+      return { success: false, error: msg };
+    }
 
-      if (!res.ok || !json?.success) {
+    const joinEmail = currentUserAccount?.email || auth.currentUser?.email || '';
+    const joinName = currentUserAccount?.name || profile.user1Name || auth.currentUser?.displayName || 'Integrante';
+
+    try {
+      // 1. Primary lookup & join via Firestore (/parejas/{accountCode}) — works across any device/server
+      let resolvedResult: {
+        success: boolean;
+        notFound?: boolean;
+        error?: string;
+        accountCode?: string;
+        assignedRole?: 'user1' | 'user2';
+        user1Name?: string;
+        user2Name?: string;
+        members?: CoupleRoomMember[];
+        sharedTransactions?: Transaction[];
+        settlementHistory?: SettlementRecord[];
+      } | null = null;
+
+      if (auth.currentUser?.uid && !isDemoMode) {
+        try {
+          resolvedResult = await joinCoupleRoomInFirestore({
+            targetCode: cleanCode,
+            userUid: auth.currentUser.uid,
+            userEmail: joinEmail,
+            userName: joinName,
+            currentAccountCode: currentNormalized,
+          });
+        } catch (fsErr) {
+          console.warn('Firestore couple join notice:', fsErr);
+        }
+      }
+
+      // 2. Fallback / mirror via Express API (/api/couple/join)
+      if (!resolvedResult || !resolvedResult.success) {
+        try {
+          const res = await fetch('/api/couple/join', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              targetCode: cleanCode,
+              email: joinEmail,
+              userName: joinName,
+              currentAccountCode: currentNormalized,
+            }),
+          });
+          const contentType = res.headers.get('content-type') || '';
+          const srvJson = contentType.includes('application/json') ? await res.json() : null;
+          if (res.ok && srvJson?.success) {
+            resolvedResult = srvJson;
+          } else if (srvJson?.error && (!resolvedResult || resolvedResult.notFound)) {
+            resolvedResult = { success: false, error: srvJson.error };
+          }
+        } catch (srvErr) {
+          console.warn('Express couple join notice:', srvErr);
+        }
+      } else {
+        // Firestore succeeded — mirror to Express in background
+        fetch('/api/couple/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            accountCode: cleanCode,
+            email: joinEmail,
+            userName: joinName,
+            currentUserRole: resolvedResult.assignedRole || 'user2',
+            partnerName: resolvedResult.user1Name || profile.user2Name,
+            sharedTransactions: resolvedResult.sharedTransactions || [],
+            settlementHistory: resolvedResult.settlementHistory || [],
+          }),
+        }).catch(() => {});
+      }
+
+      if (!resolvedResult?.success) {
         const errMsg =
-          json?.error ||
-          'No encontramos una cuenta compartida con ese código. Verificá que esté bien escrito.';
+          resolvedResult?.error ||
+          'No encontramos una cuenta compartida con ese código. Verificá que esté bien escrito y que tu pareja haya iniciado sesión al menos una vez en la app.';
         showToast(errMsg, 'error');
         return { success: false, error: errMsg };
       }
 
-      const assignedRole: 'user1' | 'user2' = json.assignedRole === 'user1' ? 'user1' : 'user2';
-      const resolvedUser1Name: string = json.user1Name || profile.user1Name || 'Titular 1';
+      const finalCode = resolvedResult.accountCode || cleanCode;
+      const assignedRole: 'user1' | 'user2' = resolvedResult.assignedRole === 'user1' ? 'user1' : 'user2';
+      const resolvedUser1Name: string = resolvedResult.user1Name || profile.user1Name || 'Titular 1';
       const resolvedUser2Name: string =
-        json.user2Name || currentUserAccount?.name || profile.user2Name || 'Cuenta Compartida';
+        resolvedResult.user2Name || joinName || profile.user2Name || 'Cuenta Compartida';
 
       // Merge ONLY shared ('pareja') transactions and settlements; preserve ALL personal finances!
-      if (Array.isArray(json.sharedTransactions)) {
+      if (Array.isArray(resolvedResult.sharedTransactions)) {
         setTransactions(prev => {
           const privateTxs = prev.filter(t => t.tipo !== 'pareja');
           const sharedMap = new Map<string, Transaction>();
           prev.filter(t => t.tipo === 'pareja').forEach(t => sharedMap.set(t.id, t));
-          for (const remoteTx of json.sharedTransactions as Transaction[]) {
+          for (const remoteTx of resolvedResult!.sharedTransactions as Transaction[]) {
             if (!remoteTx?.id || remoteTx.tipo !== 'pareja') continue;
             const localTx = sharedMap.get(remoteTx.id);
             if (!localTx || Number(remoteTx.updatedAt || remoteTx.createdAt || 0) >= Number(localTx.updatedAt || localTx.createdAt || 0)) {
@@ -2252,11 +2428,11 @@ export default function App() {
         });
       }
 
-      if (Array.isArray(json.settlementHistory)) {
+      if (Array.isArray(resolvedResult.settlementHistory)) {
         setSettlementHistory(prev => {
           const map = new Map<string, SettlementRecord>();
           prev.forEach(s => map.set(s.id, s));
-          for (const st of json.settlementHistory as SettlementRecord[]) {
+          for (const st of resolvedResult!.settlementHistory as SettlementRecord[]) {
             if (st?.id) map.set(st.id, st);
           }
           return Array.from(map.values());
@@ -2265,33 +2441,41 @@ export default function App() {
 
       const nextProfile: CoupleProfile = {
         ...profile,
-        accountCode: json.accountCode,
+        accountCode: finalCode,
         currentUser: assignedRole,
         user1Name: resolvedUser1Name,
         user2Name: resolvedUser2Name,
+        defaultSplit: profile.defaultSplit === '100_user1' ? '50_50' : profile.defaultSplit,
       };
       setProfile(nextProfile);
+      try {
+        localStorage.setItem('control_gastos_profile_v3', JSON.stringify(nextProfile));
+      } catch {}
+
+      if (auth.currentUser?.uid && !isDemoMode) {
+        syncAppStateToFirestore(auth.currentUser.uid, { profile: nextProfile }).catch(() => {});
+      }
 
       if (currentUserAccount) {
         const nextAccount: UserAccount = {
           ...currentUserAccount,
-          accountCode: json.accountCode,
+          accountCode: finalCode,
           accountType: 'pareja',
           partnerName: assignedRole === 'user2' ? resolvedUser1Name : resolvedUser2Name,
           updatedAt: Date.now(),
         };
         setCurrentUserAccount(nextAccount);
         localStorage.setItem('control_gastos_account_v1', JSON.stringify(nextAccount));
-        if (activeUserId && !isDemoMode && auth.currentUser?.uid) {
+        if (auth.currentUser?.uid && !isDemoMode) {
           syncUserProfileToFirestore(auth.currentUser.uid, nextAccount).catch(() => {});
         }
       }
 
-      const members = Array.isArray(json.members) ? json.members : [];
-      setPartnerConnected(members.length >= 2);
+      const members = Array.isArray(resolvedResult.members) ? resolvedResult.members : [];
+      setPartnerConnected(members.length >= 2 || assignedRole === 'user2');
       setIsCoupleModalOpen(false);
       const partnerDisplay = assignedRole === 'user2' ? resolvedUser1Name : resolvedUser2Name;
-      showToast(`¡Cuenta vinculada con ${partnerDisplay} en sala ${json.accountCode}!`, 'success');
+      showToast(`¡Cuenta vinculada con ${partnerDisplay} en sala ${finalCode}!`, 'success');
       return { success: true };
     } catch (err) {
       console.warn('Error joining couple room:', err);
@@ -2888,6 +3072,17 @@ export default function App() {
       await Promise.allSettled([
         syncUserProfileToFirestore(firebaseUser.uid, newAcc),
         syncAppStateToFirestore(firebaseUser.uid, payload.initialData),
+        ensureOrSyncCoupleRoomInFirestore({
+          accountCode: authoritativeCode,
+          userUid: firebaseUser.uid,
+          userEmail: cleanEmail,
+          userName: data.name.trim(),
+          currentUserRole: 'user1',
+          partnerName: cleanPartnerName,
+          sharedTransactions: [],
+          settlementHistory: [],
+          forceWrite: true,
+        }),
       ]);
 
       // Reset prior session/demo caches BEFORE hydrating the new account
