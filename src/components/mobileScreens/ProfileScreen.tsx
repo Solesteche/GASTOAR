@@ -105,7 +105,15 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [lastName, setLastName] = useState(userAccount?.lastName || '');
   const [phone, setPhone] = useState(userAccount?.phone || '');
   const [currency, setCurrency] = useState(userAccount?.currency || profile.currency || 'ARS');
-  const [partnerName, setPartnerName] = useState(userAccount?.partnerName || profile.user2Name || '');
+  const profilePartnerFallback =
+    profile.currentUser === 'user2' ? profile.user1Name : profile.user2Name;
+  const [partnerName, setPartnerName] = useState(
+    userAccount?.partnerName ||
+      (profilePartnerFallback && profilePartnerFallback !== 'Fondo Ahorro' && profilePartnerFallback !== 'Cuenta Compartida'
+        ? profilePartnerFallback
+        : '') ||
+      '',
+  );
 
   // Password mini-panel
   const [showPasswordForm, setShowPasswordForm] = useState(false);
@@ -131,7 +139,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     setLastName(userAccount?.lastName || '');
     setPhone(userAccount?.phone || '');
     setCurrency(userAccount?.currency || profile.currency || 'ARS');
-    setPartnerName(userAccount?.partnerName || profile.user2Name || '');
+    const rolePartner = profile.currentUser === 'user2' ? profile.user1Name : profile.user2Name;
+    const cleanRolePartner =
+      rolePartner && rolePartner !== 'Fondo Ahorro' && rolePartner !== 'Cuenta Compartida'
+        ? rolePartner
+        : '';
+    setPartnerName(userAccount?.partnerName || cleanRolePartner || '');
   }, [userAccount, profile, resolvedAuthName, resolvedProfileName]);
 
   useEffect(() => {
@@ -248,11 +261,19 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         partnerName: partnerName.trim() || undefined
       });
     } else if (onUpdateProfile) {
-      onUpdateProfile({
-        user1Name: cleanName,
-        user2Name: partnerName.trim() || profile.user2Name,
-        currency
-      });
+      if (profile.currentUser === 'user2') {
+        onUpdateProfile({
+          user1Name: partnerName.trim() || profile.user1Name,
+          user2Name: cleanName,
+          currency
+        });
+      } else {
+        onUpdateProfile({
+          user1Name: cleanName,
+          user2Name: partnerName.trim() || profile.user2Name,
+          currency
+        });
+      }
     }
 
     setIsEditing(false);

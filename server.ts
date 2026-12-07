@@ -2832,19 +2832,34 @@ app.post("/api/couple/join", (req, res) => {
       });
     }
 
+    const isSameSrvMember = (a: any, b: any) =>
+      Boolean(a && b && a.email && b.email && String(a.email).toLowerCase() === String(b.email).toLowerCase());
     const ownerRecord = existingOwnerEmail ? db.users[existingOwnerEmail] : undefined;
-    const ownerMember = members.find((m) => m.email === existingOwnerEmail) || members.find((m) => m.role === "user1");
-    const partnerMember = members.find((m) => m.email !== existingOwnerEmail);
+    const ownerMember = members.find((m) => m.email === existingOwnerEmail) || members.find((m) => m.role === "user1") || members[0];
+    const partnerMember = members.find((m) => !isSameSrvMember(m, ownerMember));
+    const isGenericSrvName = (v?: string) =>
+      new Set(["", "cuenta compartida", "fondo ahorro", "mi pareja", "mi usuario", "titular 1", "titular 2", "usuario 1", "usuario 2", "pareja", "integrante"]).has(String(v || "").trim().toLowerCase());
 
     const user1Name =
+      (!isGenericSrvName(ownerRecord?.name) ? ownerRecord?.name : "") ||
+      (!isGenericSrvName(ownerMember?.name) ? ownerMember?.name : "") ||
+      (!isGenericSrvName(room!.profile?.user1Name) ? room!.profile?.user1Name : "") ||
       ownerRecord?.name ||
       ownerMember?.name ||
       room!.profile?.user1Name ||
       "Titular 1";
+    const safePartnerMember =
+      partnerMember?.name && !isGenericSrvName(partnerMember.name) && partnerMember.name.trim().toLowerCase() !== user1Name.trim().toLowerCase()
+        ? partnerMember.name
+        : "";
+    const safeRoomU2 =
+      room!.profile?.user2Name && !isGenericSrvName(room!.profile?.user2Name) && room!.profile?.user2Name.trim().toLowerCase() !== user1Name.trim().toLowerCase()
+        ? room!.profile?.user2Name
+        : "";
     const user2Name =
       assignedRole === "user2"
         ? joinDisplayName
-        : partnerMember?.name || room!.profile?.user2Name || "Cuenta Compartida";
+        : safePartnerMember || safeRoomU2 || "Cuenta Compartida";
 
     const updatedRoom: UserDataPayload = {
       ...room!,
@@ -3086,23 +3101,48 @@ app.post("/api/couple/sync", (req, res) => {
       });
     }
 
+    const isGenericSyncName = (v?: string) =>
+      new Set(["", "cuenta compartida", "fondo ahorro", "mi pareja", "mi usuario", "titular 1", "titular 2", "usuario 1", "usuario 2", "pareja", "integrante"]).has(String(v || "").trim().toLowerCase());
     const user1Member = members.find((m) => m.role === "user1" || m.email === resolvedOwnerEmail) || members[0];
-    const user2Member = members.find((m) => m.email !== user1Member?.email);
+    const user2Member =
+      members.find((m) => m.email !== user1Member?.email && m.role === "user2") ||
+      members.find((m) => m.email !== user1Member?.email);
 
     const existingUser1Name = room.profile?.user1Name;
     const existingUser2Name = room.profile?.user2Name;
 
     const resolvedUser1Name =
+      (!isGenericSyncName(user1Member?.name) ? user1Member?.name : "") ||
+      (!isGenericSyncName(existingUser1Name) ? existingUser1Name : "") ||
+      (!isGenericSyncName(db.users[resolvedOwnerEmail]?.name) ? db.users[resolvedOwnerEmail]?.name : "") ||
       user1Member?.name ||
       existingUser1Name ||
       db.users[resolvedOwnerEmail]?.name ||
       "Titular 1";
 
-    const genericPartnerNames = new Set(["", "Cuenta Compartida", "Fondo Ahorro", "Mi Pareja", "Mi Usuario"]);
+    const safeUser2MemberName =
+      user2Member?.name &&
+      !isGenericSyncName(user2Member.name) &&
+      user2Member.name.trim().toLowerCase() !== resolvedUser1Name.trim().toLowerCase()
+        ? user2Member.name.trim()
+        : "";
+    const safePartnerParam =
+      partnerName &&
+      !isGenericSyncName(String(partnerName)) &&
+      String(partnerName).trim().toLowerCase() !== resolvedUser1Name.trim().toLowerCase()
+        ? String(partnerName).trim()
+        : "";
+    const safeExistingUser2 =
+      existingUser2Name &&
+      !isGenericSyncName(existingUser2Name) &&
+      existingUser2Name.trim().toLowerCase() !== resolvedUser1Name.trim().toLowerCase()
+        ? existingUser2Name.trim()
+        : "";
     const resolvedUser2Name =
-      user2Member?.name ||
-      (!genericPartnerNames.has(String(partnerName || "").trim()) ? String(partnerName).trim() : "") ||
-      (!genericPartnerNames.has(String(existingUser2Name || "").trim()) ? existingUser2Name : "") ||
+      safeUser2MemberName ||
+      safePartnerParam ||
+      safeExistingUser2 ||
+      (user2Member?.name && user2Member.name.trim().toLowerCase() !== resolvedUser1Name.trim().toLowerCase() ? user2Member.name : "") ||
       "Cuenta Compartida";
 
     const updatedRoom: UserDataPayload = {

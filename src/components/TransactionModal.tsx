@@ -195,10 +195,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   const user1DisplayName = (profile.user1Name || 'Titular 1').trim() || 'Titular 1';
   const rawUser2Name = (profile.user2Name || 'Pareja').trim() || 'Pareja';
-  const user2DisplayName =
-    rawUser2Name.toLowerCase() === user1DisplayName.toLowerCase()
-      ? 'Pareja'
-      : rawUser2Name;
+  const isPlaceholderPartner =
+    rawUser2Name.toLowerCase() === user1DisplayName.toLowerCase() ||
+    (tipo === 'pareja' &&
+      ['fondo ahorro', 'cuenta compartida', 'titular 2', 'usuario 2'].includes(
+        rawUser2Name.toLowerCase(),
+      ));
+  const user2DisplayName = isPlaceholderPartner ? 'Pareja' : rawUser2Name;
 
   const handleReceiptFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

@@ -546,14 +546,20 @@ export interface CoupleRoomData {
 
 const GENERIC_PARTNER_LABELS = new Set([
   '',
-  'Cuenta Compartida',
-  'Fondo Ahorro',
-  'Mi Pareja',
-  'Mi Usuario',
-  'Titular 1',
-  'Pareja',
-  'Integrante',
+  'cuenta compartida',
+  'fondo ahorro',
+  'mi pareja',
+  'mi usuario',
+  'titular 1',
+  'titular 2',
+  'usuario 1',
+  'usuario 2',
+  'pareja',
+  'integrante',
 ]);
+
+const isGenericLabel = (val?: string | null): boolean =>
+  GENERIC_PARTNER_LABELS.has(String(val || '').trim().toLowerCase());
 
 export function normalizeFirestoreAccountCode(raw?: string | null): string {
   return (raw || '')
@@ -842,7 +848,7 @@ export async function ensureOrSyncCoupleRoomInFirestore(params: {
     const snap = await getDoc(roomRef);
     if (!snap.exists()) {
       const initialPartner = (params.partnerName || '').trim().slice(0, 100);
-      const resolvedPartner = !GENERIC_PARTNER_LABELS.has(initialPartner) ? initialPartner : '';
+      const resolvedPartner = !isGenericLabel(initialPartner) ? initialPartner : '';
       const { merged: initialBudgets } = mergeBudgetsForRoom(params.sharedBudgets, undefined);
       const initialRoom: CoupleRoomData = {
         accountCode: cleanCode,
@@ -922,27 +928,36 @@ export async function ensureOrSyncCoupleRoomInFirestore(params: {
       members.find((m) => !isSameMember(m, user1Member));
 
     const resolvedUser1Name = (
+      (!isGenericLabel(user1Member?.name) ? user1Member?.name : '') ||
+      (!isGenericLabel(existing.user1Name) ? existing.user1Name : '') ||
       user1Member?.name ||
       existing.user1Name ||
       'Titular 1'
     ).slice(0, 100);
     const cleanPartnerParam = (params.partnerName || '').trim();
+    const safeUser2MemberName =
+      user2Member?.name &&
+      !isGenericLabel(user2Member.name) &&
+      user2Member.name.trim().toLowerCase() !== resolvedUser1Name.toLowerCase()
+        ? user2Member.name.trim()
+        : '';
     const safePartnerParam =
       cleanPartnerParam &&
-      !GENERIC_PARTNER_LABELS.has(cleanPartnerParam) &&
+      !isGenericLabel(cleanPartnerParam) &&
       cleanPartnerParam.toLowerCase() !== resolvedUser1Name.toLowerCase()
         ? cleanPartnerParam
         : '';
     const safeExistingUser2 =
       existing.user2Name &&
-      !GENERIC_PARTNER_LABELS.has(existing.user2Name) &&
+      !isGenericLabel(existing.user2Name) &&
       existing.user2Name.trim().toLowerCase() !== resolvedUser1Name.toLowerCase()
-        ? existing.user2Name
+        ? existing.user2Name.trim()
         : '';
     const resolvedUser2Name = (
-      user2Member?.name ||
+      safeUser2MemberName ||
       safePartnerParam ||
       safeExistingUser2 ||
+      (user2Member?.name && user2Member.name.trim().toLowerCase() !== resolvedUser1Name.toLowerCase() ? user2Member.name : '') ||
       'Cuenta Compartida'
     ).slice(0, 100);
 
@@ -1140,18 +1155,40 @@ export async function joinCoupleRoomInFirestore(params: {
       members.find((m) => m.role === 'user1') ||
       members.find((m) => m.uid === room.ownerUid) ||
       members[0];
-    const partnerMember = members.find((m) =>
-      ownerMember?.uid ? m.uid !== ownerMember.uid : m.email !== ownerMember?.email,
-    );
+    const isSameMember = (a?: CoupleRoomMember, b?: CoupleRoomMember) =>
+      Boolean(
+        a &&
+          b &&
+          ((a.uid && b.uid && a.uid === b.uid) ||
+            (a.email && b.email && a.email.toLowerCase() === b.email.toLowerCase())),
+      );
+    const partnerMember =
+      members.find((m) => !isSameMember(m, ownerMember) && m.role === 'user2') ||
+      members.find((m) => !isSameMember(m, ownerMember));
 
-    const user1Name = (ownerMember?.name || room.user1Name || 'Titular 1').slice(0, 100);
+    const user1Name = (
+      (!isGenericLabel(ownerMember?.name) ? ownerMember?.name : '') ||
+      (!isGenericLabel(room.user1Name) ? room.user1Name : '') ||
+      ownerMember?.name ||
+      room.user1Name ||
+      'Titular 1'
+    ).slice(0, 100);
+    const safePartnerMember =
+      partnerMember?.name &&
+      !isGenericLabel(partnerMember.name) &&
+      partnerMember.name.trim().toLowerCase() !== user1Name.toLowerCase()
+        ? partnerMember.name
+        : '';
+    const safeRoomUser2 =
+      room.user2Name &&
+      !isGenericLabel(room.user2Name) &&
+      room.user2Name.trim().toLowerCase() !== user1Name.toLowerCase()
+        ? room.user2Name
+        : '';
     const user2Name = (
       assignedRole === 'user2'
         ? joinName
-        : partnerMember?.name ||
-          (room.user2Name && room.user2Name.trim().toLowerCase() !== user1Name.toLowerCase()
-            ? room.user2Name
-            : 'Cuenta Compartida')
+        : safePartnerMember || safeRoomUser2 || 'Cuenta Compartida'
     ).slice(0, 100);
 
     await updateDoc(

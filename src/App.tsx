@@ -239,6 +239,37 @@ import {
 } from './utils/accountCode';
 
 
+const GENERIC_PARTNER_NAMES = new Set([
+  '',
+  'cuenta compartida',
+  'fondo ahorro',
+  'mi pareja',
+  'mi usuario',
+  'titular 1',
+  'titular 2',
+  'usuario 1',
+  'usuario 2',
+  'pareja',
+  'integrante',
+]);
+
+const isGenericPartnerName = (name?: string | null): boolean =>
+  GENERIC_PARTNER_NAMES.has(String(name || '').trim().toLowerCase());
+
+const pickRealName = (
+  candidates: Array<string | undefined | null>,
+  avoidName?: string,
+): string => {
+  const avoidLower = String(avoidName || '').trim().toLowerCase();
+  for (const raw of candidates) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed || isGenericPartnerName(trimmed)) continue;
+    if (avoidLower && trimmed.toLowerCase() === avoidLower) continue;
+    return trimmed;
+  }
+  return '';
+};
+
 /**
  * Local data ownership
  * --------------------
@@ -459,7 +490,10 @@ export default function App() {
                 stateProfileFallback = {
                   accountCode: normalizeAccountCode(cloudProf.accountCode),
                   name: cloudProf.user1Name || undefined,
-                  partnerName: cloudProf.user2Name && cloudProf.user2Name !== 'Cuenta Compartida' ? cloudProf.user2Name : undefined,
+                  partnerName:
+                    cloudProf.user2Name && !isGenericPartnerName(cloudProf.user2Name)
+                      ? cloudProf.user2Name
+                      : undefined,
                   currency: cloudProf.currency || undefined,
                   accountType: cloudProf.defaultSplit === '100_user1' ? 'individual' : 'pareja',
                 };
@@ -539,35 +573,65 @@ export default function App() {
             localStorage.setItem('control_gastos_account_v1', JSON.stringify(hydrated));
             setProfile(prev => {
               const role = prev.currentUser || 'user1';
-              const selfName = hydrated.name || (role === 'user1' ? prev.user1Name : prev.user2Name);
-              const partnerCandidate =
-                hydrated.partnerName ||
-                (hydrated.accountType === 'individual' ? 'Fondo Ahorro' : '');
+              const selfName = (hydrated.name || (role === 'user1' ? prev.user1Name : prev.user2Name) || '').trim();
+              const room = latestCoupleRoomRef.current;
+              const roomHasPartner = Boolean(room?.members && room.members.length >= 2);
+              const hasCoupleContext =
+                roomHasPartner ||
+                hydrated.accountType === 'pareja' ||
+                prev.defaultSplit !== '100_user1';
+
               if (role === 'user2') {
+                const realOwner = pickRealName(
+                  [room?.user1Name, hydrated.partnerName, prev.user1Name],
+                  selfName,
+                );
                 const safeUser1 =
-                  partnerCandidate && partnerCandidate.toLowerCase() !== selfName.toLowerCase()
-                    ? partnerCandidate
-                    : prev.user1Name;
+                  realOwner ||
+                  (!isGenericPartnerName(prev.user1Name) &&
+                  prev.user1Name.trim().toLowerCase() !== selfName.toLowerCase()
+                    ? prev.user1Name
+                    : '') ||
+                  (hydrated.accountType === 'individual' && !hasCoupleContext
+                    ? 'Fondo Ahorro'
+                    : 'Titular 1');
                 return {
                   ...prev,
                   user1Name: safeUser1,
                   user2Name: selfName || prev.user2Name,
                   accountCode: hydrated.accountCode || prev.accountCode,
                   currency: hydrated.currency || prev.currency,
-                  defaultSplit: hydrated.accountType === 'individual' ? '100_user1' : prev.defaultSplit,
+                  defaultSplit:
+                    hydrated.accountType === 'individual' && !hasCoupleContext && !realOwner
+                      ? '100_user1'
+                      : prev.defaultSplit,
                 };
               }
+
+              const realPartner = pickRealName(
+                [room?.user2Name, hydrated.partnerName, prev.user2Name],
+                selfName,
+              );
               const safeUser2 =
-                partnerCandidate && partnerCandidate.toLowerCase() !== selfName.toLowerCase()
-                  ? partnerCandidate
-                  : prev.user2Name;
+                realPartner ||
+                (hydrated.accountType === 'individual' && !hasCoupleContext
+                  ? 'Fondo Ahorro'
+                  : (!isGenericPartnerName(prev.user2Name) &&
+                    prev.user2Name.trim().toLowerCase() !== selfName.toLowerCase()
+                      ? prev.user2Name
+                      : 'Cuenta Compartida'));
               return {
                 ...prev,
                 user1Name: selfName || prev.user1Name,
                 user2Name: safeUser2,
                 accountCode: hydrated.accountCode || prev.accountCode,
                 currency: hydrated.currency || prev.currency,
-                defaultSplit: hydrated.accountType === 'individual' ? '100_user1' : prev.defaultSplit,
+                defaultSplit:
+                  hydrated.accountType === 'individual' && !hasCoupleContext && !realPartner
+                    ? '100_user1'
+                    : (prev.defaultSplit === '100_user1' && (hasCoupleContext || realPartner)
+                        ? '50_50'
+                        : prev.defaultSplit),
               };
             });
           } else {
@@ -617,8 +681,11 @@ export default function App() {
           localStorage.setItem('control_gastos_account_v1', JSON.stringify(fallbackAcc));
           setProfile(prev => {
             const role = prev.currentUser || 'user1';
-            const selfName = fallbackAcc.name || (role === 'user1' ? prev.user1Name : prev.user2Name);
-            const partnerCand = fallbackAcc.partnerName || '';
+            const selfName = (fallbackAcc.name || (role === 'user1' ? prev.user1Name : prev.user2Name) || '').trim();
+            const partnerCand = pickRealName(
+              [fallbackAcc.partnerName, role === 'user2' ? prev.user1Name : prev.user2Name],
+              selfName,
+            );
             return {
               ...prev,
               user1Name: role === 'user2' ? (partnerCand || prev.user1Name) : selfName,
@@ -1504,18 +1571,66 @@ export default function App() {
           setProfile((prev) => {
             const room = latestCoupleRoomRef.current;
             const role = remoteProf.currentUser || prev.currentUser || 'user1';
-            let nextU1 = room?.user1Name || remoteProf.user1Name || prev.user1Name;
-            let nextU2 = room?.user2Name || remoteProf.user2Name || prev.user2Name;
+            const myUid = auth.currentUser?.uid || '';
+            const myEmail = (currentUserAccount?.email || auth.currentUser?.email || '').trim().toLowerCase();
+            const roomMembers = Array.isArray(room?.members) ? room!.members : [];
+            const otherMember = roomMembers.find((m) =>
+              myUid && m.uid ? m.uid !== myUid : Boolean(m.email && m.email.toLowerCase() !== myEmail),
+            );
+            const myMember = roomMembers.find((m) =>
+              myUid && m.uid ? m.uid === myUid : Boolean(m.email && m.email.toLowerCase() === myEmail),
+            );
+
+            let nextU1 = '';
+            let nextU2 = '';
+            if (role === 'user1') {
+              nextU1 =
+                pickRealName([myMember?.name, currentUserAccount?.name, room?.user1Name, remoteProf.user1Name, prev.user1Name]) ||
+                room?.user1Name ||
+                remoteProf.user1Name ||
+                prev.user1Name ||
+                'Titular 1';
+              nextU2 =
+                pickRealName(
+                  [otherMember?.name, room?.user2Name, currentUserAccount?.partnerName, remoteProf.user2Name, prev.user2Name],
+                  nextU1,
+                ) ||
+                (!isGenericPartnerName(remoteProf.user2Name) && remoteProf.user2Name?.trim().toLowerCase() !== nextU1.trim().toLowerCase()
+                  ? remoteProf.user2Name
+                  : '') ||
+                (!isGenericPartnerName(prev.user2Name) && prev.user2Name?.trim().toLowerCase() !== nextU1.trim().toLowerCase()
+                  ? prev.user2Name
+                  : '') ||
+                (prev.user2Name?.toLowerCase() === 'fondo ahorro' && (roomMembers.length >= 2 || partnerConnected)
+                  ? 'Cuenta Compartida'
+                  : (remoteProf.user2Name || prev.user2Name || 'Cuenta Compartida'));
+            } else {
+              nextU2 =
+                pickRealName([myMember?.name, currentUserAccount?.name, room?.user2Name, remoteProf.user2Name, prev.user2Name]) ||
+                room?.user2Name ||
+                remoteProf.user2Name ||
+                prev.user2Name ||
+                'Titular 2';
+              nextU1 =
+                pickRealName(
+                  [otherMember?.name, room?.user1Name, currentUserAccount?.partnerName, remoteProf.user1Name, prev.user1Name],
+                  nextU2,
+                ) ||
+                (!isGenericPartnerName(remoteProf.user1Name) && remoteProf.user1Name?.trim().toLowerCase() !== nextU2.trim().toLowerCase()
+                  ? remoteProf.user1Name
+                  : '') ||
+                (!isGenericPartnerName(prev.user1Name) && prev.user1Name?.trim().toLowerCase() !== nextU2.trim().toLowerCase()
+                  ? prev.user1Name
+                  : '') ||
+                room?.user1Name ||
+                remoteProf.user1Name ||
+                prev.user1Name ||
+                'Titular 1';
+            }
+
             if (nextU1.trim().toLowerCase() === nextU2.trim().toLowerCase()) {
-              if (role === 'user1' && prev.user2Name.trim().toLowerCase() !== nextU1.trim().toLowerCase()) {
-                nextU2 = prev.user2Name;
-              } else if (role === 'user2' && prev.user1Name.trim().toLowerCase() !== nextU2.trim().toLowerCase()) {
-                nextU1 = prev.user1Name;
-              } else if (role === 'user1') {
-                nextU2 = 'Cuenta Compartida';
-              } else {
-                nextU1 = 'Titular 1';
-              }
+              if (role === 'user1') nextU2 = 'Cuenta Compartida';
+              else nextU1 = 'Titular 1';
             }
             return {
               ...remoteProf,
@@ -1725,68 +1840,96 @@ export default function App() {
     const myUid = auth.currentUser?.uid || '';
     const myEmail = (currentUserAccount?.email || auth.currentUser?.email || '').trim().toLowerCase();
     const otherMember = members.find((m) =>
-      myUid && m.uid ? m.uid !== myUid : Boolean(m.email && m.email !== myEmail),
+      myUid && m.uid ? m.uid !== myUid : Boolean(m.email && m.email.toLowerCase() !== myEmail),
     );
-    setPartnerConnected(Boolean(otherMember || members.length >= 2));
+    const hasPartnerInRoom = Boolean(otherMember || members.length >= 2);
+    setPartnerConnected(hasPartnerInRoom);
 
-    const genericNames = new Set([
-      '',
-      'Cuenta Compartida',
-      'Fondo Ahorro',
-      'Mi Pareja',
-      'Mi Usuario',
-      'Titular 1',
-      'Pareja',
-      'Integrante',
-    ]);
     const myMember = members.find((m) =>
       myUid && m.uid ? m.uid === myUid : Boolean(m.email && m.email.toLowerCase() === myEmail),
     );
     const myResolvedName = (myMember?.name || currentUserAccount?.name || '').trim();
-    const isDuplicateBoth =
-      profile.user1Name.trim().toLowerCase() === profile.user2Name.trim().toLowerCase();
+    const otherRealName = pickRealName([otherMember?.name], myResolvedName);
 
-    if (profile.currentUser === 'user1') {
-      const remotePartnerName =
-        (otherMember?.name && otherMember.name.trim().toLowerCase() !== myResolvedName.toLowerCase()
-          ? otherMember.name
-          : '') ||
-        (payload.user2Name && payload.user2Name.trim().toLowerCase() !== myResolvedName.toLowerCase()
-          ? payload.user2Name
-          : '');
-      if (
-        remotePartnerName &&
-        !genericNames.has(remotePartnerName) &&
-        (genericNames.has(profile.user2Name) ||
-          isDuplicateBoth ||
-          (otherMember?.name && otherMember.name !== profile.user2Name))
-      ) {
-        setProfile(prev => ({
+    setProfile(prev => {
+      const role = prev.currentUser || 'user1';
+      const selfName = myResolvedName || (role === 'user1' ? prev.user1Name : prev.user2Name);
+      if (role === 'user1') {
+        const nextU1 = selfName || prev.user1Name;
+        const nextPartner =
+          pickRealName(
+            [otherMember?.name, payload.user2Name, currentUserAccount?.partnerName, prev.user2Name],
+            nextU1,
+          ) ||
+          (hasPartnerInRoom && prev.user2Name.trim().toLowerCase() === 'fondo ahorro'
+            ? 'Cuenta Compartida'
+            : prev.user2Name);
+        const safeU2 =
+          nextPartner.trim().toLowerCase() === nextU1.trim().toLowerCase()
+            ? 'Cuenta Compartida'
+            : nextPartner;
+        const nextSplit =
+          prev.defaultSplit === '100_user1' && (hasPartnerInRoom || !isGenericPartnerName(safeU2))
+            ? '50_50'
+            : prev.defaultSplit;
+        if (
+          nextU1 === prev.user1Name &&
+          safeU2 === prev.user2Name &&
+          nextSplit === prev.defaultSplit
+        ) {
+          return prev;
+        }
+        return {
           ...prev,
-          user1Name: myResolvedName || prev.user1Name,
-          user2Name: remotePartnerName,
-        }));
+          user1Name: nextU1,
+          user2Name: safeU2,
+          defaultSplit: nextSplit,
+        };
       }
-    } else {
-      const remoteOwnerName =
-        (otherMember?.name && otherMember.name.trim().toLowerCase() !== myResolvedName.toLowerCase()
-          ? otherMember.name
-          : '') ||
-        (payload.user1Name && payload.user1Name.trim().toLowerCase() !== myResolvedName.toLowerCase()
-          ? payload.user1Name
-          : '');
-      if (
-        remoteOwnerName &&
-        !genericNames.has(remoteOwnerName) &&
-        (genericNames.has(profile.user1Name) ||
-          isDuplicateBoth ||
-          (otherMember?.name && otherMember.name !== profile.user1Name))
-      ) {
-        setProfile(prev => ({
-          ...prev,
-          user1Name: remoteOwnerName,
-          user2Name: myResolvedName || prev.user2Name,
-        }));
+
+      const nextU2 = selfName || prev.user2Name;
+      const nextOwner =
+        pickRealName(
+          [otherMember?.name, payload.user1Name, currentUserAccount?.partnerName, prev.user1Name],
+          nextU2,
+        ) ||
+        (hasPartnerInRoom && prev.user1Name.trim().toLowerCase() === 'fondo ahorro'
+          ? 'Titular 1'
+          : prev.user1Name);
+      const safeU1 =
+        nextOwner.trim().toLowerCase() === nextU2.trim().toLowerCase()
+          ? 'Titular 1'
+          : nextOwner;
+      if (safeU1 === prev.user1Name && nextU2 === prev.user2Name) {
+        return prev;
+      }
+      return {
+        ...prev,
+        user1Name: safeU1,
+        user2Name: nextU2,
+      };
+    });
+
+    if (
+      currentUserAccount &&
+      hasPartnerInRoom &&
+      (currentUserAccount.accountType === 'individual' ||
+        (otherRealName &&
+          (isGenericPartnerName(currentUserAccount.partnerName) ||
+            currentUserAccount.partnerName !== otherRealName)))
+    ) {
+      const healedAccount: UserAccount = {
+        ...currentUserAccount,
+        accountType: 'pareja',
+        ...(otherRealName ? { partnerName: otherRealName } : {}),
+        updatedAt: Date.now(),
+      };
+      setCurrentUserAccount(healedAccount);
+      try {
+        localStorage.setItem('control_gastos_account_v1', JSON.stringify(healedAccount));
+      } catch {}
+      if (auth.currentUser?.uid && !isDemoMode) {
+        syncUserProfileToFirestore(auth.currentUser.uid, healedAccount).catch(() => {});
       }
     }
 
@@ -2907,9 +3050,15 @@ export default function App() {
     };
 
     const normalizedCode = updates.accountCode ? normalizeAccountCode(updates.accountCode) : undefined;
+    const trimmedPartnerUpdate =
+      updates.partnerName !== undefined ? updates.partnerName.trim() : undefined;
+    const hasRealPartnerUpdate = Boolean(
+      trimmedPartnerUpdate && !isGenericPartnerName(trimmedPartnerUpdate),
+    );
     const updated: UserAccount = {
       ...baseAccount,
       ...updates,
+      ...(hasRealPartnerUpdate && !updates.accountType ? { accountType: 'pareja' } : {}),
       ...(normalizedCode ? { accountCode: normalizedCode } : {}),
       updatedAt: Date.now(),
     };
@@ -2917,19 +3066,40 @@ export default function App() {
     localStorage.setItem('control_gastos_account_v1', JSON.stringify(updated));
 
     setProfile(prev => {
-      const nextU1 = prev.currentUser === 'user1' ? (updated.name || prev.user1Name) : prev.user1Name;
+      const role = prev.currentUser || 'user1';
+      if (role === 'user2') {
+        const nextU2 = updated.name || prev.user2Name;
+        const nextU1 =
+          trimmedPartnerUpdate &&
+          !isGenericPartnerName(trimmedPartnerUpdate) &&
+          trimmedPartnerUpdate.toLowerCase() !== nextU2.trim().toLowerCase()
+            ? trimmedPartnerUpdate
+            : prev.user1Name;
+        return {
+          ...prev,
+          user1Name: nextU1,
+          user2Name: nextU2,
+          accountCode: updated.accountCode || prev.accountCode,
+          currency: updated.currency || prev.currency,
+        };
+      }
+      const nextU1 = updated.name || prev.user1Name;
       const nextU2 =
-        prev.currentUser === 'user1'
-          ? (updates.partnerName !== undefined && updates.partnerName.trim().toLowerCase() !== nextU1.trim().toLowerCase()
-              ? (updates.partnerName || prev.user2Name)
-              : prev.user2Name)
-          : (updated.name || prev.user2Name);
+        trimmedPartnerUpdate &&
+        !isGenericPartnerName(trimmedPartnerUpdate) &&
+        trimmedPartnerUpdate.toLowerCase() !== nextU1.trim().toLowerCase()
+          ? trimmedPartnerUpdate
+          : prev.user2Name;
       return {
         ...prev,
         user1Name: nextU1,
         user2Name: nextU2,
         accountCode: updated.accountCode || prev.accountCode,
         currency: updated.currency || prev.currency,
+        defaultSplit:
+          prev.defaultSplit === '100_user1' && hasRealPartnerUpdate
+            ? '50_50'
+            : prev.defaultSplit,
       };
     });
 
@@ -2962,6 +3132,60 @@ export default function App() {
     }
 
     showToast('Datos de cuenta actualizados y guardados en la nube', 'success');
+  };
+
+  const handleUpdateCoupleProfile = (newProf: Partial<CoupleProfile>) => {
+    const role = newProf.currentUser || profile.currentUser || 'user1';
+    const nextU1 = (newProf.user1Name !== undefined ? newProf.user1Name : profile.user1Name).trim() || 'Titular 1';
+    const rawU2 = (newProf.user2Name !== undefined ? newProf.user2Name : profile.user2Name).trim() || 'Cuenta Compartida';
+    const nextU2 = rawU2.toLowerCase() === nextU1.toLowerCase() ? 'Cuenta Compartida' : rawU2;
+
+    setProfile(prev => ({
+      ...prev,
+      ...newProf,
+      user1Name: nextU1,
+      user2Name: nextU2,
+    }));
+
+    const editedPartnerName = role === 'user2' ? nextU1 : nextU2;
+    const editedSelfName = role === 'user2' ? nextU2 : nextU1;
+    if (currentUserAccount) {
+      const hasRealPartner = !isGenericPartnerName(editedPartnerName);
+      const nextAccount: UserAccount = {
+        ...currentUserAccount,
+        ...(editedSelfName && !isGenericPartnerName(editedSelfName) ? { name: editedSelfName } : {}),
+        ...(hasRealPartner
+          ? {
+              partnerName: editedPartnerName,
+              accountType: 'pareja',
+            }
+          : {}),
+        ...(newProf.currency ? { currency: newProf.currency } : {}),
+        updatedAt: Date.now(),
+      };
+      setCurrentUserAccount(nextAccount);
+      try {
+        localStorage.setItem('control_gastos_account_v1', JSON.stringify(nextAccount));
+      } catch {}
+      if (auth.currentUser?.uid && !isDemoMode) {
+        syncUserProfileToFirestore(auth.currentUser.uid, nextAccount).catch(() => {});
+      }
+      if (hasRealPartner) {
+        fetch('/api/auth/update-account', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: nextAccount.email,
+            updates: {
+              name: nextAccount.name,
+              partnerName: nextAccount.partnerName,
+              accountType: nextAccount.accountType,
+              currency: nextAccount.currency,
+            },
+          }),
+        }).catch(() => {});
+      }
+    }
   };
 
   const handleApplyDiscountCode = (code: string) => {
@@ -4382,7 +4606,7 @@ export default function App() {
                 onJoinAccount={handleJoinAccount}
                 onGenerateNewCode={handleGenerateNewCode}
                 onUpdateProfile={(data) => {
-                  setProfile(prev => ({ ...prev, ...data }));
+                  handleUpdateCoupleProfile(data);
                   showToast('Perfil actualizado con éxito', 'success');
                 }}
                 onUpdateAccount={handleUpdateAccount}
@@ -4414,7 +4638,7 @@ export default function App() {
                 isDarkMode={isDarkMode}
                 onToggleDarkMode={() => setIsDarkMode(!isDarkMode)}
                 onUpdateProfile={(data) => {
-                  setProfile(prev => ({ ...prev, ...data }));
+                  handleUpdateCoupleProfile(data);
                 }}
                 onExportData={handleExportData}
                 onLogout={handleLogout}
@@ -4582,7 +4806,7 @@ export default function App() {
         profile={profile}
         partnerConnected={partnerConnected}
         onUpdateProfile={(newProfile) => {
-          setProfile(prev => ({ ...prev, ...newProfile }));
+          handleUpdateCoupleProfile(newProfile);
         }}
         onShowToast={showToast}
         onGenerateNewCode={handleGenerateNewCode}
@@ -4630,7 +4854,7 @@ export default function App() {
         isDarkMode={isDarkMode}
         onToggleDarkMode={() => setIsDarkMode(prev => !prev)}
         onUpdateProfile={(newProf) => {
-          setProfile(prev => ({ ...prev, ...newProf }));
+          handleUpdateCoupleProfile(newProf);
           showToast('Perfil actualizado con éxito', 'success');
         }}
         onUpdateAccount={handleUpdateAccount}
