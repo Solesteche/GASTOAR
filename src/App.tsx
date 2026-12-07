@@ -182,8 +182,13 @@ import {
   ensureOrSyncCoupleRoomInFirestore,
   joinCoupleRoomInFirestore,
   listenToCoupleRoomInFirestore,
+  CoupleRoomData,
   CoupleRoomMember,
   hasMeaningfulBudgets,
+  mergeBudgetsForRoom,
+  mergeGoalsForRoom,
+  mergeVencimientosForRoom,
+  mergeSharedTransactionsForRoom,
   testConnection
 } from './lib/firebase';
 import { 
@@ -1359,6 +1364,8 @@ export default function App() {
   const [cloudSyncStatus, setCloudSyncStatus] = useState<'synced' | 'syncing' | 'offline' | 'error'>('synced');
   const isRemoteUpdate = useRef<boolean>(false);
   const isInitialCloudLoadDone = useRef<boolean>(isDemoMode);
+  const latestCoupleRoomRef = useRef<CoupleRoomData | null>(null);
+  const [cloudHydrationTick, setCloudHydrationTick] = useState<number>(0);
 
   // Sincronización en tiempo real con Firebase Firestore (onSnapshot)
   // Cross-device: PC <-> Celular
@@ -1405,13 +1412,29 @@ export default function App() {
         // If data is empty or document does not exist, do not wipe in-memory state
         if (!data || Object.keys(data).length === 0) {
           isInitialCloudLoadDone.current = true;
+          setCloudHydrationTick((t) => t + 1);
           setCloudSyncStatus('synced');
           return;
         }
         isRemoteUpdate.current = true;
 
         if (Array.isArray(data.transactions)) {
-          setTransactions(data.transactions as Transaction[]);
+          const remoteStateTxs = data.transactions as Transaction[];
+          setTransactions((prev) => {
+            const roomShared = latestCoupleRoomRef.current?.sharedTransactions || [];
+            const prevShared = prev.filter((t) => t && t.tipo === 'pareja');
+            const remoteShared = remoteStateTxs.filter((t) => t && t.tipo === 'pareja');
+            const { merged: withRoom } = mergeSharedTransactionsForRoom(prevShared, roomShared);
+            const { merged: finalShared } = mergeSharedTransactionsForRoom(withRoom, remoteShared);
+            const privateTxs = remoteStateTxs.filter((t) => t && t.tipo !== 'pareja');
+            const combined = [...privateTxs, ...finalShared];
+            combined.sort((a, b) => {
+              const dateDiff = (b.fecha || '').localeCompare(a.fecha || '');
+              if (dateDiff !== 0) return dateDiff;
+              return (b.createdAt || 0) - (a.createdAt || 0);
+            });
+            return combined;
+          });
         }
 
         if (data.categoryMap && Object.keys(data.categoryMap as object).length > 0) {
@@ -1429,11 +1452,18 @@ export default function App() {
           setCategoryColors(DEFAULT_CATEGORY_COLORS);
         }
 
-        setBudgets(
+        const remoteAppBudgets =
           data.budgets && typeof data.budgets === 'object'
-            ? data.budgets as Budgets
-            : { categories: {}, subcategories: {} },
-        );
+            ? (data.budgets as Budgets)
+            : { categories: {}, subcategories: {} };
+        setBudgets((prev) => {
+          const roomBudgets = latestCoupleRoomRef.current?.sharedBudgets;
+          const withRoom =
+            roomBudgets && hasMeaningfulBudgets(roomBudgets)
+              ? mergeBudgetsForRoom(prev, roomBudgets).merged
+              : prev;
+          return mergeBudgetsForRoom(withRoom, remoteAppBudgets).merged;
+        });
 
         if (data.profile) {
           const remoteProf = data.profile as CoupleProfile;
@@ -1449,17 +1479,29 @@ export default function App() {
           });
         }
 
-        setSettlementHistory(
-          Array.isArray(data.settlementHistory)
-            ? data.settlementHistory as SettlementRecord[]
-            : [],
-        );
+        const remoteSettlements = Array.isArray(data.settlementHistory)
+          ? (data.settlementHistory as SettlementRecord[])
+          : [];
+        setSettlementHistory((prev) => {
+          const map = new Map<string, SettlementRecord>();
+          prev.forEach((s) => { if (s?.id) map.set(s.id, s); });
+          (latestCoupleRoomRef.current?.settlementHistory || []).forEach((s) => {
+            if (s?.id) map.set(s.id, s);
+          });
+          remoteSettlements.forEach((s) => {
+            if (s?.id && !map.has(s.id)) map.set(s.id, s);
+          });
+          return Array.from(map.values());
+        });
 
-        setGoals(
-          Array.isArray(data.goals)
-            ? data.goals as Goal[]
-            : [],
-        );
+        const remoteAppGoals = Array.isArray(data.goals)
+          ? (data.goals as Goal[])
+          : [];
+        setGoals((prev) => {
+          const roomGoals = latestCoupleRoomRef.current?.sharedGoals || [];
+          const withRoom = mergeGoalsForRoom(prev, roomGoals).merged;
+          return mergeGoalsForRoom(withRoom, remoteAppGoals).merged;
+        });
 
         setSubscriptions(
           Array.isArray(data.subscriptions)
@@ -1467,18 +1509,20 @@ export default function App() {
             : [],
         );
 
-        if ('vencimientos' in data) {
+        if ('vencimientos' in data || latestCoupleRoomRef.current?.sharedVencimientos) {
           const remoteVencs = Array.isArray(data.vencimientos)
             ? (data.vencimientos as Vencimiento[])
             : [];
-          if (remoteVencs.length > 0) {
-            setVencimientos(remoteVencs);
-          } else {
-            const localAlerts = loadSavedDueAlertItems(false);
-            setVencimientos(
-              localAlerts.length > 0 ? dueAlertItemsToVencimientos(localAlerts) : [],
-            );
-          }
+          const localAlerts = loadSavedDueAlertItems(false);
+          const fallbackVencs =
+            remoteVencs.length > 0
+              ? remoteVencs
+              : (localAlerts.length > 0 ? dueAlertItemsToVencimientos(localAlerts) : []);
+          setVencimientos((prev) => {
+            const roomVencs = latestCoupleRoomRef.current?.sharedVencimientos || [];
+            const withRoom = mergeVencimientosForRoom(prev, roomVencs).merged;
+            return mergeVencimientosForRoom(withRoom, fallbackVencs).merged;
+          });
         }
 
         if (Array.isArray((data as any).wallets) && (data as any).wallets.length > 0) {
@@ -1492,6 +1536,7 @@ export default function App() {
         }
 
         isInitialCloudLoadDone.current = true;
+        setCloudHydrationTick((t) => t + 1);
         setCloudSyncStatus('synced');
       },
       () => setCloudSyncStatus('offline')
@@ -1603,6 +1648,31 @@ export default function App() {
     sharedGoals?: Goal[];
     sharedVencimientos?: Vencimiento[];
   }) => {
+    const prevRoom = latestCoupleRoomRef.current || ({} as CoupleRoomData);
+    latestCoupleRoomRef.current = {
+      ...prevRoom,
+      ...(payload.members !== undefined ? { members: payload.members } : {}),
+      ...(payload.user1Name !== undefined ? { user1Name: payload.user1Name } : {}),
+      ...(payload.user2Name !== undefined ? { user2Name: payload.user2Name } : {}),
+      ...(Array.isArray(payload.sharedTransactions)
+        ? {
+            sharedTransactions: mergeSharedTransactionsForRoom(
+              prevRoom.sharedTransactions || [],
+              payload.sharedTransactions,
+            ).merged,
+          }
+        : {}),
+      ...(Array.isArray(payload.settlementHistory) ? { settlementHistory: payload.settlementHistory } : {}),
+      ...(payload.sharedBudgets && hasMeaningfulBudgets(payload.sharedBudgets)
+        ? { sharedBudgets: mergeBudgetsForRoom(prevRoom.sharedBudgets, payload.sharedBudgets).merged }
+        : {}),
+      ...(Array.isArray(payload.sharedGoals)
+        ? { sharedGoals: mergeGoalsForRoom(prevRoom.sharedGoals || [], payload.sharedGoals).merged }
+        : {}),
+      ...(Array.isArray(payload.sharedVencimientos)
+        ? { sharedVencimientos: mergeVencimientosForRoom(prevRoom.sharedVencimientos || [], payload.sharedVencimientos).merged }
+        : {}),
+    };
     const members = Array.isArray(payload.members) ? payload.members : [];
     const myUid = auth.currentUser?.uid || '';
     const myEmail = (currentUserAccount?.email || auth.currentUser?.email || '').trim().toLowerCase();
@@ -1683,17 +1753,7 @@ export default function App() {
     if (payload.sharedBudgets && hasMeaningfulBudgets(payload.sharedBudgets)) {
       const remoteBudgets = payload.sharedBudgets;
       setBudgets(prev => {
-        const localHas = hasMeaningfulBudgets(prev);
-        const localTs = Number(prev?.updatedAt || 0);
-        const remoteTs = Number(remoteBudgets?.updatedAt || 0);
-        if (localHas && remoteTs <= localTs) {
-          return prev;
-        }
-        const nextBudgets: Budgets = {
-          ...remoteBudgets,
-          categories: remoteBudgets.categories || {},
-          subcategories: remoteBudgets.subcategories || {},
-        };
+        const { merged: nextBudgets } = mergeBudgetsForRoom(prev, remoteBudgets);
         if (JSON.stringify(prev) === JSON.stringify(nextBudgets)) return prev;
         return nextBudgets;
       });
@@ -1796,7 +1856,10 @@ export default function App() {
             sharedGoals: sharedSyncRef.current.goals,
             sharedVencimientos: sharedSyncRef.current.vencimientos,
             forceWrite,
-          }).catch(() => null);
+          }).catch((err) => {
+            console.warn('Couple room sync notice:', err);
+            return null;
+          });
 
           if (fsRoom && !isCancelled) {
             applyCoupleRoomSnapshot(fsRoom);
@@ -1847,7 +1910,7 @@ export default function App() {
       unsubscribeRoom();
       window.clearInterval(intervalId);
     };
-  }, [isAuthenticated, isDemoMode, profile.accountCode, profile.currentUser, profile.user1Name, profile.user2Name, currentUserAccount?.email, auth.currentUser?.uid]);
+  }, [isAuthenticated, isDemoMode, profile.accountCode, profile.currentUser, profile.user1Name, profile.user2Name, currentUserAccount?.email, auth.currentUser?.uid, cloudHydrationTick]);
 
   // Debounced push to shared room immediately after adding/editing/deleting shared items
   useEffect(() => {
@@ -1855,28 +1918,59 @@ export default function App() {
     if (!isAuthenticated || isDemoMode || !cleanCode || isPlaceholderAccountCode(cleanCode, currentUserAccount?.email)) {
       return;
     }
-    const timer = window.setTimeout(() => {
+    let cancelled = false;
+    const myEmail = currentUserAccount?.email || auth.currentUser?.email || '';
+    const myName =
+      (profile.currentUser === 'user2' ? profile.user2Name : profile.user1Name) ||
+      currentUserAccount?.name ||
+      'Integrante';
+    const myPartnerName = profile.currentUser === 'user2' ? profile.user1Name : profile.user2Name;
+
+    const timer = window.setTimeout(async () => {
       if (auth.currentUser?.uid) {
-        ensureOrSyncCoupleRoomInFirestore({
+        const fsRoom = await ensureOrSyncCoupleRoomInFirestore({
           accountCode: cleanCode,
           userUid: auth.currentUser.uid,
-          userEmail: currentUserAccount?.email || auth.currentUser.email || '',
-          userName:
-            (profile.currentUser === 'user2' ? profile.user2Name : profile.user1Name) ||
-            currentUserAccount?.name ||
-            'Integrante',
+          userEmail: myEmail,
+          userName: myName,
           currentUserRole: profile.currentUser,
-          partnerName: profile.currentUser === 'user2' ? profile.user1Name : profile.user2Name,
+          partnerName: myPartnerName,
           sharedTransactions: sharedSyncRef.current.txs,
           settlementHistory: sharedSyncRef.current.settlements,
           sharedBudgets: sharedSyncRef.current.budgets,
           sharedGoals: sharedSyncRef.current.goals,
           sharedVencimientos: sharedSyncRef.current.vencimientos,
-        }).catch(() => {});
+        }).catch((err) => {
+          console.warn('Debounced couple sync notice:', err);
+          return null;
+        });
+        if (fsRoom && !cancelled) {
+          applyCoupleRoomSnapshot(fsRoom);
+        }
       }
-    }, 1200);
-    return () => window.clearTimeout(timer);
-  }, [sharedRoomSignature, isAuthenticated, isDemoMode, profile.accountCode]);
+
+      fetch('/api/couple/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          accountCode: cleanCode,
+          email: myEmail,
+          userName: myName,
+          currentUserRole: profile.currentUser,
+          partnerName: myPartnerName,
+          sharedTransactions: sharedSyncRef.current.txs,
+          settlementHistory: sharedSyncRef.current.settlements,
+          sharedBudgets: sharedSyncRef.current.budgets,
+          sharedGoals: sharedSyncRef.current.goals,
+          sharedVencimientos: sharedSyncRef.current.vencimientos,
+        }),
+      }).catch(() => {});
+    }, 1000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [sharedRoomSignature, isAuthenticated, isDemoMode, profile.accountCode, auth.currentUser?.uid, cloudHydrationTick]);
 
   // Subscription Handlers
   const handleUpdateSubscription = (id: string, updates: Partial<UserSubscription>) => {
@@ -2885,6 +2979,7 @@ export default function App() {
             : readScopedStorage<Vencimiento[]>('gastoar_vencimientos_v1', firebaseUser.uid, []),
         );
 
+        latestCoupleRoomRef.current = null;
         isInitialCloudLoadDone.current = false;
         setCurrentUserAccount(acc);
         localStorage.setItem('control_gastos_account_v1', JSON.stringify(acc));
@@ -3072,6 +3167,7 @@ export default function App() {
    * reuse the demo/unscoped localStorage keys.
    */
   const clearPreviousSessionData = () => {
+    latestCoupleRoomRef.current = null;
     setTransactions([]);
     setGoals([]);
     setSettlementHistory([]);
@@ -3650,6 +3746,7 @@ export default function App() {
     setIsAdmin(false);
     setIsDemoMode(false);
     setPartnerConnected(false);
+    latestCoupleRoomRef.current = null;
     setCurrentUserAccount(null);
     setTransactions([]);
     setGoals([]);

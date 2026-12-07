@@ -563,16 +563,22 @@ export function normalizeFirestoreAccountCode(raw?: string | null): string {
     .slice(0, 32);
 }
 
-export function hasMeaningfulBudgets(b?: Budgets | null): boolean {
+function hasBudgetEntries(b?: Budgets | null): boolean {
   if (!b || typeof b !== 'object') return false;
-  if (Number(b.updatedAt || 0) > 0) return true;
   if (Object.values(b.categories || {}).some((val) => Number(val || 0) > 0)) return true;
   if (Object.values(b.subcategories || {}).some((val) => Number(val || 0) > 0)) return true;
   if (Boolean(b.name || b.income)) return true;
   return false;
 }
 
-function mergeBudgetsForRoom(
+export function hasMeaningfulBudgets(b?: Budgets | null): boolean {
+  if (!b || typeof b !== 'object') return false;
+  if (hasBudgetEntries(b)) return true;
+  if (Number(b.updatedAt || 0) > 0) return true;
+  return false;
+}
+
+export function mergeBudgetsForRoom(
   localBudgets?: Budgets | null,
   remoteBudgets?: Budgets | null,
 ): { merged: Budgets; changedVsRemote: boolean } {
@@ -606,19 +612,64 @@ function mergeBudgetsForRoom(
 
   const localTs = Number(localBudgets?.updatedAt || 0);
   const remoteTs = Number(remoteBudgets?.updatedAt || 0);
+
   if (localTs > remoteTs) {
     return {
       merged: normalize(localBudgets!, localTs),
       changedVsRemote: true,
     };
   }
+
+  // Legacy accounts without timestamps on both sides, or remote touched only metadata without entries
+  if (
+    localTs === remoteTs ||
+    (localTs === 0 && hasBudgetEntries(localBudgets) && !hasBudgetEntries(remoteBudgets))
+  ) {
+    const mergedCats: Record<string, number> = { ...(remoteBudgets?.categories || {}) };
+    for (const [k, val] of Object.entries(localBudgets?.categories || {})) {
+      const numVal = Number(val || 0);
+      if (numVal > 0 && !(Number(mergedCats[k] || 0) > 0)) {
+        mergedCats[k] = numVal;
+      } else if (!(k in mergedCats)) {
+        mergedCats[k] = numVal;
+      }
+    }
+    const mergedSubs: Record<string, number> = { ...(remoteBudgets?.subcategories || {}) };
+    for (const [k, val] of Object.entries(localBudgets?.subcategories || {})) {
+      const numVal = Number(val || 0);
+      if (numVal > 0 && !(Number(mergedSubs[k] || 0) > 0)) {
+        mergedSubs[k] = numVal;
+      } else if (!(k in mergedSubs)) {
+        mergedSubs[k] = numVal;
+      }
+    }
+    const mergedObj: Budgets = {
+      ...(remoteBudgets || {}),
+      ...(localBudgets || {}),
+      name: remoteBudgets?.name || localBudgets?.name,
+      income: remoteBudgets?.income || localBudgets?.income,
+      alertThresholdPercent: remoteBudgets?.alertThresholdPercent ?? localBudgets?.alertThresholdPercent,
+      projectionGrowthPercent: remoteBudgets?.projectionGrowthPercent ?? localBudgets?.projectionGrowthPercent,
+      categories: mergedCats,
+      subcategories: mergedSubs,
+      updatedAt: Math.max(localTs, remoteTs) || Date.now(),
+    };
+    const changedVsRemote =
+      JSON.stringify({ ...(remoteBudgets || {}), updatedAt: undefined }) !==
+      JSON.stringify({ ...mergedObj, updatedAt: undefined });
+    return {
+      merged: mergedObj,
+      changedVsRemote,
+    };
+  }
+
   return {
     merged: normalize(remoteBudgets!, remoteTs),
     changedVsRemote: false,
   };
 }
 
-function mergeGoalsForRoom(
+export function mergeGoalsForRoom(
   localGoals: Goal[],
   remoteGoals: Goal[],
 ): { merged: Goal[]; changedVsRemote: boolean } {
@@ -658,7 +709,7 @@ function mergeGoalsForRoom(
   return { merged, changedVsRemote };
 }
 
-function mergeVencimientosForRoom(
+export function mergeVencimientosForRoom(
   localVencs: Vencimiento[],
   remoteVencs: Vencimiento[],
 ): { merged: Vencimiento[]; changedVsRemote: boolean } {
@@ -698,7 +749,7 @@ function mergeVencimientosForRoom(
   return { merged, changedVsRemote };
 }
 
-function mergeSharedTransactionsForRoom(
+export function mergeSharedTransactionsForRoom(
   localTxs: Transaction[],
   remoteTxs: Transaction[],
 ): { merged: Transaction[]; changedVsRemote: boolean } {
@@ -790,25 +841,22 @@ export async function ensureOrSyncCoupleRoomInFirestore(params: {
   try {
     const snap = await getDoc(roomRef);
     if (!snap.exists()) {
-      // Sólo el titular (user1) crea la sala vacía/inicial para su propio código.
-      if (params.currentUserRole !== 'user1') {
-        return null;
-      }
       const initialPartner = (params.partnerName || '').trim().slice(0, 100);
+      const resolvedPartner = !GENERIC_PARTNER_LABELS.has(initialPartner) ? initialPartner : '';
       const { merged: initialBudgets } = mergeBudgetsForRoom(params.sharedBudgets, undefined);
       const initialRoom: CoupleRoomData = {
         accountCode: cleanCode,
         ownerUid: params.userUid.slice(0, 128),
         ownerEmail: cleanEmail,
-        user1Name: displayName,
-        user2Name: !GENERIC_PARTNER_LABELS.has(initialPartner) ? initialPartner : 'Cuenta Compartida',
+        user1Name: params.currentUserRole === 'user1' ? displayName : (resolvedPartner || 'Titular 1'),
+        user2Name: params.currentUserRole === 'user2' ? displayName : (resolvedPartner || 'Cuenta Compartida'),
         memberUids: [params.userUid.slice(0, 128)],
         members: [
           {
             uid: params.userUid.slice(0, 128),
             email: cleanEmail,
             name: displayName,
-            role: 'user1',
+            role: params.currentUserRole,
             lastSeen: now,
           },
         ],
@@ -825,10 +873,9 @@ export async function ensureOrSyncCoupleRoomInFirestore(params: {
     }
 
     const existing = snap.data() as CoupleRoomData;
-    const existingMemberUids = Array.isArray(existing.memberUids) ? existing.memberUids : [];
+    const existingMemberUids = Array.isArray(existing.memberUids) ? [...existing.memberUids] : [];
     const isMember = existingMemberUids.includes(params.userUid);
-    if (!isMember) {
-      // Aún no vinculado a esta sala; debe unirse mediante joinCoupleRoomInFirestore
+    if (!isMember && existingMemberUids.length >= 4) {
       return existing;
     }
 
@@ -860,10 +907,14 @@ export async function ensureOrSyncCoupleRoomInFirestore(params: {
     }
 
     const user1Member =
-      members.find((m) => m.role === 'user1' || m.uid === existing.ownerUid) || members[0];
-    const user2Member = members.find((m) =>
-      user1Member?.uid ? m.uid !== user1Member.uid : m.email !== user1Member?.email,
-    );
+      members.find((m) => m.role === 'user1') ||
+      members.find((m) => m.uid === existing.ownerUid) ||
+      members[0];
+    const user2Member =
+      members.find((m) => m.role === 'user2') ||
+      members.find((m) =>
+        user1Member?.uid ? m.uid !== user1Member.uid : m.email !== user1Member?.email,
+      );
 
     const resolvedUser1Name = (
       user1Member?.name ||
@@ -877,6 +928,21 @@ export async function ensureOrSyncCoupleRoomInFirestore(params: {
       (!GENERIC_PARTNER_LABELS.has(existing.user2Name || '') ? existing.user2Name : '') ||
       'Cuenta Compartida'
     ).slice(0, 100);
+
+    let activeMemberUids = existingMemberUids.slice(0, 4);
+    if (!isMember) {
+      // Auto-reparar membresía para cuentas ya vinculadas antes de crear /parejas en Firestore (Regla Branch 2)
+      activeMemberUids = [...existingMemberUids, params.userUid.slice(0, 128)].slice(0, 4);
+      await updateDoc(
+        roomRef,
+        stripUndefinedDeep({
+          memberUids: activeMemberUids,
+          members,
+          user2Name: resolvedUser2Name,
+          updatedAt: now,
+        }),
+      );
+    }
 
     const { merged: mergedTxs, changedVsRemote: txsChanged } = mergeSharedTransactionsForRoom(
       cleanSharedTxs,
@@ -907,6 +973,7 @@ export async function ensureOrSyncCoupleRoomInFirestore(params: {
 
     if (
       params.forceWrite ||
+      !isMember ||
       txsChanged ||
       settlementsChanged ||
       budgetsChanged ||
@@ -920,7 +987,7 @@ export async function ensureOrSyncCoupleRoomInFirestore(params: {
         stripUndefinedDeep({
           user1Name: resolvedUser1Name,
           user2Name: resolvedUser2Name,
-          memberUids: existingMemberUids.slice(0, 4),
+          memberUids: activeMemberUids,
           members,
           sharedTransactions: mergedTxs,
           settlementHistory: mergedSettlements,
@@ -936,7 +1003,7 @@ export async function ensureOrSyncCoupleRoomInFirestore(params: {
       ...existing,
       user1Name: resolvedUser1Name,
       user2Name: resolvedUser2Name,
-      memberUids: existingMemberUids.slice(0, 4),
+      memberUids: activeMemberUids,
       members,
       sharedTransactions: mergedTxs,
       settlementHistory: mergedSettlements,

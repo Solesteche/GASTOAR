@@ -133,12 +133,20 @@ export const AlertsSection: React.FC<AlertsSectionProps> = ({
 
   // Mantener AlertsSection sincronizada en tiempo real con cambios del partner o del resumen
   const lastSyncedSignatureRef = useRef<string>('');
+  const didBootstrapLocalRef = useRef<boolean>(false);
   useEffect(() => {
     if (isDemoMode || !Array.isArray(syncedVencimientos)) return;
     const mapped = syncedVencimientos
       .filter((v) => v && v.id && !DEMO_ITEM_IDS.includes(v.id))
       .map(vencimientoToDueAlertItem);
     const nextSig = JSON.stringify(mapped);
+    if (mapped.length === 0 && lastSyncedSignatureRef.current === '') {
+      if (items.length > 0 && !didBootstrapLocalRef.current) {
+        didBootstrapLocalRef.current = true;
+        onSyncVencimientos?.(items);
+      }
+      return;
+    }
     if (nextSig === lastSyncedSignatureRef.current) return;
     lastSyncedSignatureRef.current = nextSig;
     setItems((prev) => {
