@@ -183,6 +183,7 @@ import {
   joinCoupleRoomInFirestore,
   listenToCoupleRoomInFirestore,
   CoupleRoomMember,
+  hasMeaningfulBudgets,
   testConnection
 } from './lib/firebase';
 import { 
@@ -1184,18 +1185,34 @@ export default function App() {
     setToasts(prev => prev.filter(t => t.id !== id));
   };
 
+  // Active (non-deleted) entities for UI views & totals
+  const activeTransactions = useMemo(
+    () => transactions.filter(t => !t.deletedAt),
+    [transactions]
+  );
+
+  const activeGoals = useMemo(
+    () => goals.filter(g => !g.deletedAt),
+    [goals]
+  );
+
+  const activeVencimientos = useMemo(
+    () => vencimientos.filter(v => !v.deletedAt),
+    [vencimientos]
+  );
+
   // ─── Servicio de Notificaciones Locales de Vencimientos (<48hs) ─────────────────
   const {
     urgentAlerts,
     urgentCount,
     checkNotifications: checkVencimientoNotifications,
   } = useVencimientoNotifications({
-    vencimientos,
+    vencimientos: activeVencimientos,
     onShowToast: showToast,
   });
 
   const appScheduledPayments = useMemo<ScheduledPayment[]>(() => {
-    return (vencimientos || []).filter(v => !v.isPaid).map(v => ({
+    return (activeVencimientos || []).filter(v => !v.isPaid).map(v => ({
       id: v.id,
       label: v.title || (v as any).servicio || 'Vencimiento',
       amount: Number(v.amount || 0),
@@ -1204,13 +1221,7 @@ export default function App() {
       category: v.cat || 'Servicios',
       emoji: v.icon || '📅',
     }));
-  }, [vencimientos]);
-
-  // Active (non-deleted) transactions for UI views & totals
-  const activeTransactions = useMemo(
-    () => transactions.filter(t => !t.deletedAt),
-    [transactions]
-  );
+  }, [activeVencimientos]);
 
   const appTotalIncome = useMemo(() => {
     return activeTransactions.filter(t => t.tipoTransaccion === 'ingreso').reduce((s, t) => s + Number(t.monto || 0), 0);
@@ -1540,16 +1551,28 @@ export default function App() {
   ]);
 
   // Real-time Shared Couple Room Sync (Firestore /parejas/{accountCode} + /api/couple/sync mirror)
-  const sharedSyncRef = useRef<{ txs: Transaction[]; settlements: SettlementRecord[] }>({
+  const sharedSyncRef = useRef<{
+    txs: Transaction[];
+    settlements: SettlementRecord[];
+    budgets: Budgets;
+    goals: Goal[];
+    vencimientos: Vencimiento[];
+  }>({
     txs: [],
     settlements: [],
+    budgets: { categories: {}, subcategories: {} },
+    goals: [],
+    vencimientos: [],
   });
   useEffect(() => {
     sharedSyncRef.current = {
       txs: transactions.filter(t => t.tipo === 'pareja'),
       settlements: settlementHistory,
+      budgets,
+      goals,
+      vencimientos,
     };
-  }, [transactions, settlementHistory]);
+  }, [transactions, settlementHistory, budgets, goals, vencimientos]);
 
   const sharedRoomSignature = useMemo(() => {
     const shared = transactions.filter(t => t.tipo === 'pareja');
@@ -1557,8 +1580,18 @@ export default function App() {
       (max, t) => Math.max(max, Number(t.deletedAt || 0), Number(t.updatedAt || t.createdAt || 0)),
       0,
     );
-    return `${shared.length}:${latestTxTs}:${settlementHistory.length}`;
-  }, [transactions, settlementHistory]);
+    const latestGoalTs = goals.reduce(
+      (max, g) => Math.max(max, Number(g.deletedAt || 0), Number(g.updatedAt || g.createdAt || 0)),
+      0,
+    );
+    const latestVencTs = vencimientos.reduce(
+      (max, v) => Math.max(max, Number(v.deletedAt || 0), Number(v.updatedAt || 0)),
+      0,
+    );
+    const budgetCatsCount = Object.keys(budgets?.categories || {}).length;
+    const budgetTs = Number(budgets?.updatedAt || 0);
+    return `${shared.length}:${latestTxTs}:${settlementHistory.length}:${budgetCatsCount}:${budgetTs}:${goals.length}:${latestGoalTs}:${vencimientos.length}:${latestVencTs}`;
+  }, [transactions, settlementHistory, budgets, goals, vencimientos]);
 
   const applyCoupleRoomSnapshot = (payload: {
     members?: CoupleRoomMember[];
@@ -1566,6 +1599,9 @@ export default function App() {
     user2Name?: string;
     sharedTransactions?: Transaction[];
     settlementHistory?: SettlementRecord[];
+    sharedBudgets?: Budgets;
+    sharedGoals?: Goal[];
+    sharedVencimientos?: Vencimiento[];
   }) => {
     const members = Array.isArray(payload.members) ? payload.members : [];
     const myUid = auth.currentUser?.uid || '';
@@ -1643,6 +1679,89 @@ export default function App() {
         return changed ? Array.from(map.values()) : prev;
       });
     }
+
+    if (payload.sharedBudgets && hasMeaningfulBudgets(payload.sharedBudgets)) {
+      const remoteBudgets = payload.sharedBudgets;
+      setBudgets(prev => {
+        const localHas = hasMeaningfulBudgets(prev);
+        const localTs = Number(prev?.updatedAt || 0);
+        const remoteTs = Number(remoteBudgets?.updatedAt || 0);
+        if (localHas && remoteTs <= localTs) {
+          return prev;
+        }
+        const nextBudgets: Budgets = {
+          ...remoteBudgets,
+          categories: remoteBudgets.categories || {},
+          subcategories: remoteBudgets.subcategories || {},
+        };
+        if (JSON.stringify(prev) === JSON.stringify(nextBudgets)) return prev;
+        return nextBudgets;
+      });
+    }
+
+    if (Array.isArray(payload.sharedGoals)) {
+      setGoals(prev => {
+        const map = new Map<string, Goal>();
+        prev.forEach(g => { if (g?.id) map.set(g.id, g); });
+        let changed = false;
+        for (const remoteGoal of payload.sharedGoals as Goal[]) {
+          if (!remoteGoal?.id) continue;
+          const localGoal = map.get(remoteGoal.id);
+          if (!localGoal) {
+            map.set(remoteGoal.id, remoteGoal);
+            changed = true;
+          } else if (remoteGoal.deletedAt && !localGoal.deletedAt) {
+            map.set(remoteGoal.id, {
+              ...localGoal,
+              deletedAt: remoteGoal.deletedAt,
+              updatedAt: remoteGoal.updatedAt || remoteGoal.deletedAt,
+            });
+            changed = true;
+          } else {
+            const localTs = Number(localGoal.updatedAt || localGoal.createdAt || 0);
+            const remoteTs = Number(remoteGoal.updatedAt || remoteGoal.createdAt || 0);
+            if (remoteTs > localTs) {
+              map.set(remoteGoal.id, { ...localGoal, ...remoteGoal });
+              changed = true;
+            }
+          }
+        }
+        if (!changed) return prev;
+        return Array.from(map.values()).sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+      });
+    }
+
+    if (Array.isArray(payload.sharedVencimientos)) {
+      setVencimientos(prev => {
+        const map = new Map<string, Vencimiento>();
+        prev.forEach(v => { if (v?.id) map.set(v.id, v); });
+        let changed = false;
+        for (const remoteV of payload.sharedVencimientos as Vencimiento[]) {
+          if (!remoteV?.id) continue;
+          const localV = map.get(remoteV.id);
+          if (!localV) {
+            map.set(remoteV.id, remoteV);
+            changed = true;
+          } else if (remoteV.deletedAt && !localV.deletedAt) {
+            map.set(remoteV.id, {
+              ...localV,
+              deletedAt: remoteV.deletedAt,
+              updatedAt: remoteV.updatedAt || remoteV.deletedAt,
+            });
+            changed = true;
+          } else {
+            const localTs = Number(localV.updatedAt || 0);
+            const remoteTs = Number(remoteV.updatedAt || 0);
+            if (remoteTs > localTs) {
+              map.set(remoteV.id, { ...localV, ...remoteV });
+              changed = true;
+            }
+          }
+        }
+        if (!changed) return prev;
+        return Array.from(map.values()).sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''));
+      });
+    }
   };
 
   useEffect(() => {
@@ -1673,6 +1792,9 @@ export default function App() {
             partnerName: myPartnerName,
             sharedTransactions: sharedSyncRef.current.txs,
             settlementHistory: sharedSyncRef.current.settlements,
+            sharedBudgets: sharedSyncRef.current.budgets,
+            sharedGoals: sharedSyncRef.current.goals,
+            sharedVencimientos: sharedSyncRef.current.vencimientos,
             forceWrite,
           }).catch(() => null);
 
@@ -1693,6 +1815,9 @@ export default function App() {
             partnerName: myPartnerName,
             sharedTransactions: sharedSyncRef.current.txs,
             settlementHistory: sharedSyncRef.current.settlements,
+            sharedBudgets: sharedSyncRef.current.budgets,
+            sharedGoals: sharedSyncRef.current.goals,
+            sharedVencimientos: sharedSyncRef.current.vencimientos,
           }),
         });
         if (!res.ok || isCancelled) return;
@@ -1724,7 +1849,7 @@ export default function App() {
     };
   }, [isAuthenticated, isDemoMode, profile.accountCode, profile.currentUser, profile.user1Name, profile.user2Name, currentUserAccount?.email, auth.currentUser?.uid]);
 
-  // Debounced push to shared room immediately after adding/editing/deleting shared ('pareja') transactions or settlements
+  // Debounced push to shared room immediately after adding/editing/deleting shared items
   useEffect(() => {
     const cleanCode = normalizeAccountCode(profile?.accountCode);
     if (!isAuthenticated || isDemoMode || !cleanCode || isPlaceholderAccountCode(cleanCode, currentUserAccount?.email)) {
@@ -1744,6 +1869,9 @@ export default function App() {
           partnerName: profile.currentUser === 'user2' ? profile.user1Name : profile.user2Name,
           sharedTransactions: sharedSyncRef.current.txs,
           settlementHistory: sharedSyncRef.current.settlements,
+          sharedBudgets: sharedSyncRef.current.budgets,
+          sharedGoals: sharedSyncRef.current.goals,
+          sharedVencimientos: sharedSyncRef.current.vencimientos,
         }).catch(() => {});
       }
     }, 1200);
@@ -1892,7 +2020,9 @@ export default function App() {
   // Global Budget calculations
   const globalBudget = useMemo(() => {
     const totalBudget = (Object.values(budgets?.categories || {}) as (number | undefined)[]).reduce<number>((acc, b) => acc + (b || 0), 0);
-    const totalSpent = (filteredTransactions || []).reduce<number>((acc, t) => acc + (t.monto || 0), 0);
+    const totalSpent = (filteredTransactions || [])
+      .filter(t => t && t.tipoTransaccion !== 'ingreso')
+      .reduce<number>((acc, t) => acc + (t.monto || 0), 0);
     const percentage = totalBudget > 0 ? Math.round((totalSpent / totalBudget) * 100) : 0;
     return { totalBudget, totalSpent, percentage };
   }, [budgets, filteredTransactions]);
@@ -2223,12 +2353,23 @@ export default function App() {
     showToast('¡Cuentas saldadas y registradas con éxito!', 'success');
   };
 
+  const updateBudgetsWithTimestamp = (nextBudgets: Budgets) => {
+    setBudgets({
+      ...nextBudgets,
+      categories: nextBudgets?.categories || {},
+      subcategories: nextBudgets?.subcategories || {},
+      updatedAt: Date.now(),
+    });
+  };
+
   // Goals Handlers
   const handleAddGoal = (goalData: Omit<Goal, 'id' | 'createdAt'>): Goal => {
+    const now = Date.now();
     const newGoal: Goal = {
       ...goalData,
-      id: 'goal-' + Date.now(),
-      createdAt: Date.now(),
+      id: 'goal-' + now,
+      createdAt: now,
+      updatedAt: now,
     };
     setGoals(prev => [newGoal, ...prev]);
     showToast(`Caja de meta "${newGoal.nombre}" creada con éxito`, 'success');
@@ -2236,24 +2377,28 @@ export default function App() {
   };
 
   const handleUpdateGoal = (id: string, updated: Partial<Goal>) => {
-    setGoals(prev => prev.map(g => (g.id === id ? { ...g, ...updated } : g)));
+    const now = Date.now();
+    setGoals(prev => prev.map(g => (g.id === id ? { ...g, ...updated, updatedAt: now } : g)));
     showToast('Caja de meta actualizada', 'success');
   };
 
   const handleDeleteGoal = (id: string) => {
-    setGoals(prev => prev.filter(g => g.id !== id));
+    const now = Date.now();
+    setGoals(prev => prev.map(g => (g.id === id ? { ...g, deletedAt: now, updatedAt: now } : g)));
     showToast('Caja de meta eliminada', 'info');
   };
 
   // ─── Handlers de Vencimientos ─────────────────────────────────────────────────
 
   const handleAddVencimiento = (v: Omit<Vencimiento, 'id'>) => {
-    const newV: Vencimiento = { ...v, id: 'venc-' + Date.now() };
+    const now = Date.now();
+    const newV: Vencimiento = { ...v, id: 'venc-' + now, updatedAt: now };
     setVencimientos(prev => [...prev, newV].sort((a, b) => a.dueDate.localeCompare(b.dueDate)));
     showToast(`Vencimiento "${v.title}" agregado`, 'success');
   };
 
   const handleMarkVencimientoPaid = (id: string) => {
+    const now = Date.now();
     setVencimientos(prev => prev.map(v => {
       if (v.id !== id) return v;
       // Si es recurrente, avanzar al próximo mes en lugar de eliminar
@@ -2262,16 +2407,64 @@ export default function App() {
         next.setMonth(next.getMonth() + 1);
         const pad = (n: number) => n.toString().padStart(2, '0');
         const nextDate = `${next.getFullYear()}-${pad(next.getMonth() + 1)}-${pad(next.getDate())}`;
-        return { ...v, dueDate: nextDate, isPaid: false };
+        return { ...v, dueDate: nextDate, isPaid: false, updatedAt: now };
       }
-      return { ...v, isPaid: true };
+      return { ...v, isPaid: true, paidAt: now, updatedAt: now };
     }));
     showToast('Vencimiento marcado como pagado ✓', 'success');
   };
 
   const handleDeleteVencimiento = (id: string) => {
-    setVencimientos(prev => prev.filter(v => v.id !== id));
+    const now = Date.now();
+    setVencimientos(prev => prev.map(v => (v.id === id ? { ...v, deletedAt: now, updatedAt: now } : v)));
     showToast('Vencimiento eliminado', 'info');
+  };
+
+  const syncVencimientosFromAlertItems = (nextItems: any[]) => {
+    const now = Date.now();
+    const converted = dueAlertItemsToVencimientos(nextItems);
+    setVencimientos(prev => {
+      const prevMap = new Map<string, Vencimiento>();
+      prev.forEach(v => {
+        if (v?.id) prevMap.set(v.id, v);
+      });
+      const nextIds = new Set(converted.map(v => v.id));
+
+      const stripTs = (x: Vencimiento) => {
+        const { updatedAt: _u, deletedAt: _d, ...rest } = x;
+        return JSON.stringify(rest);
+      };
+
+      const result: Vencimiento[] = [];
+      for (const nextV of converted) {
+        const existing = prevMap.get(nextV.id);
+        if (!existing) {
+          result.push({ ...nextV, updatedAt: now });
+        } else {
+          const mergedItem: Vencimiento = {
+            ...existing,
+            ...nextV,
+            deletedAt: undefined,
+          };
+          const changed = Boolean(existing.deletedAt) || stripTs(existing) !== stripTs(mergedItem);
+          result.push({
+            ...mergedItem,
+            updatedAt: changed ? now : (existing.updatedAt || now),
+          });
+        }
+      }
+
+      for (const oldV of prev) {
+        if (!oldV?.id || nextIds.has(oldV.id)) continue;
+        if (oldV.deletedAt) {
+          result.push(oldV);
+        } else {
+          result.push({ ...oldV, deletedAt: now, updatedAt: now });
+        }
+      }
+
+      return result.sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''));
+    });
   };
 
   const handleExportData = () => {
@@ -2290,9 +2483,10 @@ export default function App() {
   };
 
   const handleAddContribution = (goalId: string, contribution: Omit<GoalContribution, 'id'>) => {
+    const now = Date.now();
     setGoals(prev => prev.map(g => {
       if (g.id !== goalId) return g;
-      const contribId = 'contrib-' + Date.now();
+      const contribId = 'contrib-' + now;
       const newContrib: GoalContribution = {
         ...contribution,
         id: contribId,
@@ -2316,6 +2510,7 @@ export default function App() {
         montoActual: nextAmount,
         completada: isCompleted,
         historial: [...(g.historial || []), newContrib],
+        updatedAt: now,
       };
     }));
   };
@@ -2337,6 +2532,9 @@ export default function App() {
         partnerName: profile.user2Name,
         sharedTransactions: sharedSyncRef.current.txs,
         settlementHistory: sharedSyncRef.current.settlements,
+        sharedBudgets: sharedSyncRef.current.budgets,
+        sharedGoals: sharedSyncRef.current.goals,
+        sharedVencimientos: sharedSyncRef.current.vencimientos,
         forceWrite: true,
       }).catch(() => {});
     }
@@ -2375,6 +2573,9 @@ export default function App() {
         members?: CoupleRoomMember[];
         sharedTransactions?: Transaction[];
         settlementHistory?: SettlementRecord[];
+        sharedBudgets?: Budgets;
+        sharedGoals?: Goal[];
+        sharedVencimientos?: Vencimiento[];
       } | null = null;
 
       if (auth.currentUser?.uid && !isDemoMode) {
@@ -2427,6 +2628,9 @@ export default function App() {
             partnerName: resolvedResult.user1Name || profile.user2Name,
             sharedTransactions: resolvedResult.sharedTransactions || [],
             settlementHistory: resolvedResult.settlementHistory || [],
+            sharedBudgets: resolvedResult.sharedBudgets,
+            sharedGoals: resolvedResult.sharedGoals || [],
+            sharedVencimientos: resolvedResult.sharedVencimientos || [],
           }),
         }).catch(() => {});
       }
@@ -2446,35 +2650,17 @@ export default function App() {
       const resolvedUser2Name: string =
         resolvedResult.user2Name || joinName || profile.user2Name || 'Cuenta Compartida';
 
-      // Merge ONLY shared ('pareja') transactions and settlements; preserve ALL personal finances!
-      if (Array.isArray(resolvedResult.sharedTransactions)) {
-        setTransactions(prev => {
-          const privateTxs = prev.filter(t => t.tipo !== 'pareja');
-          const sharedMap = new Map<string, Transaction>();
-          prev.filter(t => t.tipo === 'pareja').forEach(t => sharedMap.set(t.id, t));
-          for (const remoteTx of resolvedResult!.sharedTransactions as Transaction[]) {
-            if (!remoteTx?.id || remoteTx.tipo !== 'pareja') continue;
-            const localTx = sharedMap.get(remoteTx.id);
-            if (!localTx || Number(remoteTx.updatedAt || remoteTx.createdAt || 0) >= Number(localTx.updatedAt || localTx.createdAt || 0)) {
-              sharedMap.set(remoteTx.id, remoteTx);
-            }
-          }
-          const merged = [...privateTxs, ...Array.from(sharedMap.values())];
-          merged.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
-          return merged;
-        });
-      }
-
-      if (Array.isArray(resolvedResult.settlementHistory)) {
-        setSettlementHistory(prev => {
-          const map = new Map<string, SettlementRecord>();
-          prev.forEach(s => map.set(s.id, s));
-          for (const st of resolvedResult!.settlementHistory as SettlementRecord[]) {
-            if (st?.id) map.set(st.id, st);
-          }
-          return Array.from(map.values());
-        });
-      }
+      // Merge shared ('pareja') transactions, settlements, budgets, goals & vencimientos
+      applyCoupleRoomSnapshot({
+        members: resolvedResult.members,
+        user1Name: resolvedUser1Name,
+        user2Name: resolvedUser2Name,
+        sharedTransactions: resolvedResult.sharedTransactions,
+        settlementHistory: resolvedResult.settlementHistory,
+        sharedBudgets: resolvedResult.sharedBudgets,
+        sharedGoals: resolvedResult.sharedGoals,
+        sharedVencimientos: resolvedResult.sharedVencimientos,
+      });
 
       const nextProfile: CoupleProfile = {
         ...profile,
@@ -3699,13 +3885,11 @@ export default function App() {
             <AlertsSection
               profile={profile}
               transactions={activeTransactions}
-              syncedVencimientos={vencimientos}
+              syncedVencimientos={activeVencimientos}
               isDemoMode={isDemoMode}
               onShowToast={showToast}
               onSaveTransaction={handleSaveTransaction}
-              onSyncVencimientos={(nextItems) => {
-                setVencimientos(dueAlertItemsToVencimientos(nextItems));
-              }}
+              onSyncVencimientos={syncVencimientosFromAlertItems}
               onOpenTransactionModal={() => {
                 setEditingTransaction(null);
                 setInitialIsCuotas(false);
@@ -3756,7 +3940,7 @@ export default function App() {
                   setIsBudgetCreateModalOpen(true);
                 }}
                 onUpdateBudgets={(newBudgets) => {
-                  setBudgets(newBudgets);
+                  updateBudgetsWithTimestamp(newBudgets);
                   showToast('Límites de presupuesto actualizados con éxito', 'success');
                 }}
                 onSelectCategory={(category) => {
@@ -3790,7 +3974,7 @@ export default function App() {
           {/* TAB 5: GOALS & SAVINGS */}
           {activeTab === 'goals' && (
             <GoalsSection
-              goals={goals}
+              goals={activeGoals}
               profile={profile}
               currency={profile.currency}
               onAddGoal={handleAddGoal}
@@ -3854,7 +4038,7 @@ export default function App() {
                 categoryColors={categoryColors}
                 categoryMap={categoryMap}
                 budgets={budgets}
-                goals={goals}
+                goals={activeGoals}
                 wallets={wallets}
                 isDemoMode={isDemoMode}
                 activeMode={activeMode}
@@ -3876,7 +4060,7 @@ export default function App() {
                   }));
                   setActiveTab('transactions');
                 }}
-                vencimientos={vencimientos}
+                vencimientos={activeVencimientos}
                 onMarkVencimientoPaid={handleMarkVencimientoPaid}
                 onDeleteVencimiento={handleDeleteVencimiento}
                 onAddVencimiento={handleAddVencimiento}
@@ -4147,9 +4331,9 @@ export default function App() {
         onClose={() => setIsAiModalOpen(false)}
         categoryMap={categoryMap}
         profile={profile}
-        transactions={transactions}
+        transactions={activeTransactions}
         budgets={budgets}
-        goals={goals}
+        goals={activeGoals}
         activeMode={activeMode}
         onAddGoal={handleAddGoal}
         onAddGoalContribution={handleAddContribution}
@@ -4177,10 +4361,10 @@ export default function App() {
         budgets={budgets}
         categoryMap={categoryMap}
         categoryColors={categoryColors}
-        transactions={transactions}
+        transactions={activeTransactions}
         currency={profile?.currency || 'ARS'}
         onCreate={(newBudgets) => {
-          setBudgets(newBudgets);
+          updateBudgetsWithTimestamp(newBudgets);
           showToast('Presupuesto creado con éxito', 'success');
         }}
       />
@@ -4194,7 +4378,7 @@ export default function App() {
         currency={profile?.currency || 'ARS'}
         transactions={filteredTransactions}
         onSaveBudgets={(newBudgets) => {
-          setBudgets(newBudgets);
+          updateBudgetsWithTimestamp(newBudgets);
           showToast('Presupuestos actualizados con éxito', 'success');
         }}
       />
@@ -4312,9 +4496,7 @@ export default function App() {
         onUpgradePlan={() => { setIsCardAlertsModalOpen(false); setActiveTab('subscriptions'); }}
         onShowToast={showToast}
         isProOrTrial={activeUserSub ? (activeUserSub.status === 'active' || activeUserSub.status === 'trial') : true}
-        onSyncVencimientos={(nextItems) => {
-          setVencimientos(dueAlertItemsToVencimientos(nextItems as any));
-        }}
+        onSyncVencimientos={syncVencimientosFromAlertItems}
       />
 
       {/* Financial Health Diagnosis Modal */}

@@ -31,7 +31,7 @@ import {
   Unsubscribe
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { Budgets, SettlementRecord, Transaction, UserAccount } from '../types';
+import { Budgets, Goal, SettlementRecord, Transaction, UserAccount, Vencimiento } from '../types';
 
 // 1. Initialize Firebase App and Firestore with required firestoreDatabaseId
 const app = initializeApp(firebaseConfig);
@@ -537,6 +537,9 @@ export interface CoupleRoomData {
   members: CoupleRoomMember[];
   sharedTransactions: Transaction[];
   settlementHistory: SettlementRecord[];
+  sharedBudgets?: Budgets;
+  sharedGoals?: Goal[];
+  sharedVencimientos?: Vencimiento[];
   createdAt?: number;
   updatedAt: number;
 }
@@ -558,6 +561,141 @@ export function normalizeFirestoreAccountCode(raw?: string | null): string {
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '')
     .slice(0, 32);
+}
+
+export function hasMeaningfulBudgets(b?: Budgets | null): boolean {
+  if (!b || typeof b !== 'object') return false;
+  if (Number(b.updatedAt || 0) > 0) return true;
+  if (Object.values(b.categories || {}).some((val) => Number(val || 0) > 0)) return true;
+  if (Object.values(b.subcategories || {}).some((val) => Number(val || 0) > 0)) return true;
+  if (Boolean(b.name || b.income)) return true;
+  return false;
+}
+
+function mergeBudgetsForRoom(
+  localBudgets?: Budgets | null,
+  remoteBudgets?: Budgets | null,
+): { merged: Budgets; changedVsRemote: boolean } {
+  const localHas = hasMeaningfulBudgets(localBudgets);
+  const remoteHas = hasMeaningfulBudgets(remoteBudgets);
+  const normalize = (b: Budgets, fallbackTs?: number): Budgets => ({
+    ...b,
+    categories: b.categories || {},
+    subcategories: b.subcategories || {},
+    updatedAt: Number(b.updatedAt || fallbackTs || 0) || undefined,
+  });
+
+  if (!remoteHas && !localHas) {
+    return {
+      merged: remoteBudgets ? normalize(remoteBudgets) : { categories: {}, subcategories: {} },
+      changedVsRemote: false,
+    };
+  }
+  if (localHas && !remoteHas) {
+    return {
+      merged: normalize(localBudgets!, Date.now()),
+      changedVsRemote: true,
+    };
+  }
+  if (!localHas && remoteHas) {
+    return {
+      merged: normalize(remoteBudgets!),
+      changedVsRemote: false,
+    };
+  }
+
+  const localTs = Number(localBudgets?.updatedAt || 0);
+  const remoteTs = Number(remoteBudgets?.updatedAt || 0);
+  if (localTs > remoteTs) {
+    return {
+      merged: normalize(localBudgets!, localTs),
+      changedVsRemote: true,
+    };
+  }
+  return {
+    merged: normalize(remoteBudgets!, remoteTs),
+    changedVsRemote: false,
+  };
+}
+
+function mergeGoalsForRoom(
+  localGoals: Goal[],
+  remoteGoals: Goal[],
+): { merged: Goal[]; changedVsRemote: boolean } {
+  const map = new Map<string, Goal>();
+  for (const g of remoteGoals || []) {
+    if (g?.id) map.set(g.id, g);
+  }
+  let changedVsRemote = false;
+  for (const g of localGoals || []) {
+    if (!g?.id) continue;
+    const prev = map.get(g.id);
+    if (!prev) {
+      map.set(g.id, g);
+      changedVsRemote = true;
+    } else if (g.deletedAt && !prev.deletedAt) {
+      map.set(g.id, {
+        ...prev,
+        ...g,
+        deletedAt: g.deletedAt,
+        updatedAt: Math.max(Number(g.updatedAt || 0), Number(g.deletedAt || 0)),
+      });
+      changedVsRemote = true;
+    } else if (!g.deletedAt && prev.deletedAt) {
+      continue;
+    } else {
+      const prevTs = Number(prev.updatedAt || prev.createdAt || 0);
+      const nextTs = Number(g.updatedAt || g.createdAt || 0);
+      if (nextTs > prevTs) {
+        map.set(g.id, { ...prev, ...g });
+        changedVsRemote = true;
+      }
+    }
+  }
+  const merged = Array.from(map.values())
+    .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))
+    .slice(0, 200);
+  return { merged, changedVsRemote };
+}
+
+function mergeVencimientosForRoom(
+  localVencs: Vencimiento[],
+  remoteVencs: Vencimiento[],
+): { merged: Vencimiento[]; changedVsRemote: boolean } {
+  const map = new Map<string, Vencimiento>();
+  for (const v of remoteVencs || []) {
+    if (v?.id) map.set(v.id, v);
+  }
+  let changedVsRemote = false;
+  for (const v of localVencs || []) {
+    if (!v?.id) continue;
+    const prev = map.get(v.id);
+    if (!prev) {
+      map.set(v.id, v);
+      changedVsRemote = true;
+    } else if (v.deletedAt && !prev.deletedAt) {
+      map.set(v.id, {
+        ...prev,
+        ...v,
+        deletedAt: v.deletedAt,
+        updatedAt: Math.max(Number(v.updatedAt || 0), Number(v.deletedAt || 0)),
+      });
+      changedVsRemote = true;
+    } else if (!v.deletedAt && prev.deletedAt) {
+      continue;
+    } else {
+      const prevTs = Number(prev.updatedAt || 0);
+      const nextTs = Number(v.updatedAt || 0);
+      if (nextTs > prevTs) {
+        map.set(v.id, { ...prev, ...v });
+        changedVsRemote = true;
+      }
+    }
+  }
+  const merged = Array.from(map.values())
+    .sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''))
+    .slice(0, 500);
+  return { merged, changedVsRemote };
 }
 
 function mergeSharedTransactionsForRoom(
@@ -629,6 +767,9 @@ export async function ensureOrSyncCoupleRoomInFirestore(params: {
   partnerName?: string;
   sharedTransactions: Transaction[];
   settlementHistory: SettlementRecord[];
+  sharedBudgets?: Budgets;
+  sharedGoals?: Goal[];
+  sharedVencimientos?: Vencimiento[];
   forceWrite?: boolean;
 }): Promise<CoupleRoomData | null> {
   const cleanCode = normalizeFirestoreAccountCode(params.accountCode);
@@ -643,6 +784,8 @@ export async function ensureOrSyncCoupleRoomInFirestore(params: {
     .filter((t) => t && t.tipo === 'pareja')
     .slice(0, 2000);
   const cleanSettlements = (params.settlementHistory || []).slice(0, 500);
+  const cleanGoals = (params.sharedGoals || []).filter((g) => Boolean(g?.id)).slice(0, 200);
+  const cleanVencs = (params.sharedVencimientos || []).filter((v) => Boolean(v?.id)).slice(0, 500);
 
   try {
     const snap = await getDoc(roomRef);
@@ -652,6 +795,7 @@ export async function ensureOrSyncCoupleRoomInFirestore(params: {
         return null;
       }
       const initialPartner = (params.partnerName || '').trim().slice(0, 100);
+      const { merged: initialBudgets } = mergeBudgetsForRoom(params.sharedBudgets, undefined);
       const initialRoom: CoupleRoomData = {
         accountCode: cleanCode,
         ownerUid: params.userUid.slice(0, 128),
@@ -670,6 +814,9 @@ export async function ensureOrSyncCoupleRoomInFirestore(params: {
         ],
         sharedTransactions: cleanSharedTxs,
         settlementHistory: cleanSettlements,
+        ...(hasMeaningfulBudgets(initialBudgets) ? { sharedBudgets: initialBudgets } : {}),
+        ...(cleanGoals.length > 0 ? { sharedGoals: cleanGoals } : {}),
+        ...(cleanVencs.length > 0 ? { sharedVencimientos: cleanVencs } : {}),
         createdAt: now,
         updatedAt: now,
       };
@@ -739,6 +886,18 @@ export async function ensureOrSyncCoupleRoomInFirestore(params: {
       cleanSettlements,
       existing.settlementHistory || [],
     );
+    const { merged: mergedBudgets, changedVsRemote: budgetsChanged } = mergeBudgetsForRoom(
+      params.sharedBudgets,
+      existing.sharedBudgets,
+    );
+    const { merged: mergedGoals, changedVsRemote: goalsChanged } = mergeGoalsForRoom(
+      cleanGoals,
+      existing.sharedGoals || [],
+    );
+    const { merged: mergedVencimientos, changedVsRemote: vencimientosChanged } = mergeVencimientosForRoom(
+      cleanVencs,
+      existing.sharedVencimientos || [],
+    );
 
     const namesChanged =
       resolvedUser1Name !== (existing.user1Name || '') ||
@@ -746,7 +905,16 @@ export async function ensureOrSyncCoupleRoomInFirestore(params: {
       displayName !== previousMemberName;
     const staleHeartbeat = now - previousLastSeen > 60_000;
 
-    if (params.forceWrite || txsChanged || settlementsChanged || namesChanged || staleHeartbeat) {
+    if (
+      params.forceWrite ||
+      txsChanged ||
+      settlementsChanged ||
+      budgetsChanged ||
+      goalsChanged ||
+      vencimientosChanged ||
+      namesChanged ||
+      staleHeartbeat
+    ) {
       await updateDoc(
         roomRef,
         stripUndefinedDeep({
@@ -756,6 +924,9 @@ export async function ensureOrSyncCoupleRoomInFirestore(params: {
           members,
           sharedTransactions: mergedTxs,
           settlementHistory: mergedSettlements,
+          ...(hasMeaningfulBudgets(mergedBudgets) ? { sharedBudgets: mergedBudgets } : {}),
+          sharedGoals: mergedGoals,
+          sharedVencimientos: mergedVencimientos,
           updatedAt: now,
         }),
       );
@@ -769,6 +940,9 @@ export async function ensureOrSyncCoupleRoomInFirestore(params: {
       members,
       sharedTransactions: mergedTxs,
       settlementHistory: mergedSettlements,
+      sharedBudgets: hasMeaningfulBudgets(mergedBudgets) ? mergedBudgets : existing.sharedBudgets,
+      sharedGoals: mergedGoals,
+      sharedVencimientos: mergedVencimientos,
       updatedAt: now,
     };
   } catch (err) {
@@ -796,6 +970,9 @@ export async function joinCoupleRoomInFirestore(params: {
   members?: CoupleRoomMember[];
   sharedTransactions?: Transaction[];
   settlementHistory?: SettlementRecord[];
+  sharedBudgets?: Budgets;
+  sharedGoals?: Goal[];
+  sharedVencimientos?: Vencimiento[];
 }> {
   const cleanTargetCode = normalizeFirestoreAccountCode(params.targetCode);
   const cleanCurrentCode = normalizeFirestoreAccountCode(params.currentAccountCode);
@@ -909,6 +1086,9 @@ export async function joinCoupleRoomInFirestore(params: {
         ? room.sharedTransactions.filter((t) => t && t.tipo === 'pareja')
         : [],
       settlementHistory: Array.isArray(room.settlementHistory) ? room.settlementHistory : [],
+      sharedBudgets: room.sharedBudgets,
+      sharedGoals: Array.isArray(room.sharedGoals) ? room.sharedGoals : [],
+      sharedVencimientos: Array.isArray(room.sharedVencimientos) ? room.sharedVencimientos : [],
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);

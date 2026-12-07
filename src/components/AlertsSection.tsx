@@ -107,6 +107,12 @@ export const AlertsSection: React.FC<AlertsSectionProps> = ({
   onOpenCashFlow,
 }) => {
   const [items, setItems] = useState<DueAlertItem[]>(() => {
+    if (!isDemoMode && Array.isArray(syncedVencimientos)) {
+      const syncedMapped = syncedVencimientos
+        .filter((v) => v && v.id && !DEMO_ITEM_IDS.includes(v.id))
+        .map(vencimientoToDueAlertItem);
+      if (syncedMapped.length > 0) return syncedMapped;
+    }
     try {
       const saved = localStorage.getItem('gastoar_vencimientos_alerts_v5');
       if (saved !== null) {
@@ -121,12 +127,29 @@ export const AlertsSection: React.FC<AlertsSectionProps> = ({
     } catch (e) {
       console.error(e);
     }
-    if (!isDemoMode && Array.isArray(syncedVencimientos) && syncedVencimientos.length > 0) {
-      return syncedVencimientos.map(vencimientoToDueAlertItem);
-    }
     // Solo ofrecer datos de demo si el modo demo está explícitamente activo
     return isDemoMode ? DEFAULT_ALERT_ITEMS : [];
   });
+
+  // Mantener AlertsSection sincronizada en tiempo real con cambios del partner o del resumen
+  const lastSyncedSignatureRef = useRef<string>('');
+  useEffect(() => {
+    if (isDemoMode || !Array.isArray(syncedVencimientos)) return;
+    const mapped = syncedVencimientos
+      .filter((v) => v && v.id && !DEMO_ITEM_IDS.includes(v.id))
+      .map(vencimientoToDueAlertItem);
+    const nextSig = JSON.stringify(mapped);
+    if (nextSig === lastSyncedSignatureRef.current) return;
+    lastSyncedSignatureRef.current = nextSig;
+    setItems((prev) => {
+      const prevSig = JSON.stringify(prev);
+      if (prevSig === nextSig) return prev;
+      try {
+        localStorage.setItem('gastoar_vencimientos_alerts_v5', nextSig);
+      } catch {}
+      return mapped;
+    });
+  }, [isDemoMode, syncedVencimientos]);
 
   // Limpiar residuos de demo si el usuario pasa a modo real
   useEffect(() => {
@@ -1983,7 +2006,10 @@ export const AlertsSection: React.FC<AlertsSectionProps> = ({
             const saved = localStorage.getItem('gastoar_vencimientos_alerts_v5');
             if (saved) {
               const parsed = JSON.parse(saved);
-              if (Array.isArray(parsed)) setItems(parsed);
+              if (Array.isArray(parsed)) {
+                setItems(parsed);
+                onSyncVencimientos?.(parsed);
+              }
             }
           } catch {}
         }}

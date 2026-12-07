@@ -46,8 +46,8 @@ export const CoupleBalanceBanner: React.FC<CoupleBalanceBannerProps> = ({
     ? debtInfo.whoOwesWhom === 'user1_owes_user2'
     : debtInfo.whoOwesWhom === 'user2_owes_user1';
 
-  // Individual vs Couple stats
-  const txList = transactions || [];
+  // Individual vs Couple stats (solo gastos, sin ingresos)
+  const txList = (transactions || []).filter(t => t && t.tipoTransaccion !== 'ingreso');
   const totalAll = txList.reduce((acc, t) => acc + (t?.monto || 0), 0);
   const indSpent = txList.filter(t => t?.tipo === 'individual').reduce((acc, t) => acc + (t?.monto || 0), 0);
   const coupSpent = debtInfo?.totalCoupleSpent || 0;

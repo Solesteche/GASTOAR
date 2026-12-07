@@ -292,6 +292,18 @@
           "type": "array",
           "description": "Historial de liquidaciones compartidas"
         },
+        "sharedBudgets": {
+          "type": "object",
+          "description": "Presupuestos compartidos de la sala Plan Dúo"
+        },
+        "sharedGoals": {
+          "type": "array",
+          "description": "Metas y cajas de ahorro compartidas de la sala Plan Dúo"
+        },
+        "sharedVencimientos": {
+          "type": "array",
+          "description": "Vencimientos y alertas compartidas de la sala Plan Dúo"
+        },
         "createdAt": {
           "type": "number",
           "description": "Timestamp de creación de la sala"

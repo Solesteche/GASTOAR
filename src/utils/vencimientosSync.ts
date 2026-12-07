@@ -106,6 +106,17 @@ export function dueAlertItemToVencimiento(item: DueAlertItem): Vencimiento {
     dueDate: convertDueDayToDateStr(Number(item.dueDay) || 10),
     isPaid: Boolean(item.paidThisMonth),
     isRecurring: true,
+    notes: item.notes,
+    provider: item.provider,
+    categorySlug: item.category,
+    closeDay: item.closeDay,
+    paymentCode: item.paymentCode,
+    autoDebit: Boolean(item.autoDebit),
+    lastDigits: item.lastDigits,
+    reminderDaysBeforeDue: item.reminderDaysBeforeDue,
+    paidAt: item.paidAt,
+    paidMonth: item.paidMonth,
+    updatedAt: (item as DueAlertItem & { updatedAt?: number }).updatedAt,
   };
 }
 
@@ -117,26 +128,47 @@ export function dueAlertItemsToVencimientos(items: DueAlertItem[]): Vencimiento[
 }
 
 export function vencimientoToDueAlertItem(v: Vencimiento): DueAlertItem {
-  const catLower = (v.cat || '').toLowerCase();
+  const validSlugs = new Set<AlertItemCategory>([
+    'tarjeta',
+    'alquiler',
+    'expensas',
+    'servicio',
+    'impuesto',
+    'suscripcion',
+    'salud',
+    'otro',
+  ]);
   let category: AlertItemCategory = 'otro';
-  if (catLower.includes('tarjeta')) category = 'tarjeta';
-  else if (catLower.includes('vivienda') || catLower.includes('alquiler')) category = 'alquiler';
-  else if (catLower.includes('hogar') || catLower.includes('expen')) category = 'expensas';
-  else if (catLower.includes('serv')) category = 'servicio';
-  else if (catLower.includes('impuest')) category = 'impuesto';
-  else if (catLower.includes('suscrip')) category = 'suscripcion';
-  else if (catLower.includes('salud')) category = 'salud';
+  if (v.categorySlug && validSlugs.has(v.categorySlug as AlertItemCategory)) {
+    category = v.categorySlug as AlertItemCategory;
+  } else {
+    const catLower = (v.cat || '').toLowerCase();
+    if (catLower.includes('tarjeta')) category = 'tarjeta';
+    else if (catLower.includes('vivienda') || catLower.includes('alquiler')) category = 'alquiler';
+    else if (catLower.includes('hogar') || catLower.includes('expen')) category = 'expensas';
+    else if (catLower.includes('serv')) category = 'servicio';
+    else if (catLower.includes('impuest')) category = 'impuesto';
+    else if (catLower.includes('suscrip')) category = 'suscripcion';
+    else if (catLower.includes('salud')) category = 'salud';
+  }
 
   const parsedDay = v.dueDate ? parseInt(v.dueDate.split('-')[2] || '10', 10) : 10;
   return {
     id: v.id,
     category,
     name: v.title || 'Vencimiento',
-    provider: v.cat || 'Proveedor',
+    provider: v.provider || v.cat || 'Proveedor',
     dueDay: Number.isFinite(parsedDay) ? Math.min(31, Math.max(1, parsedDay)) : 10,
-    estimatedAmount: Number(v.amount) || 0,
+    closeDay: v.closeDay,
+    estimatedAmount: Number(v.amount) > 0 ? Number(v.amount) : undefined,
+    paymentCode: v.paymentCode,
+    autoDebit: Boolean(v.autoDebit),
+    lastDigits: v.lastDigits,
+    reminderDaysBeforeDue: v.reminderDaysBeforeDue ?? 2,
+    notes: v.notes,
     paidThisMonth: Boolean(v.isPaid),
-    reminderDaysBeforeDue: 2,
+    paidAt: v.paidAt,
+    paidMonth: v.paidMonth,
   };
 }
 

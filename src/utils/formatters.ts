@@ -174,8 +174,11 @@ export function calculateCoupleBalances(
   transactions: Transaction[] = [],
   profile: CoupleProfile
 ): CoupleBalanceSummary {
-  const coupleTxs = (transactions || []).filter(t => t && t.tipo === 'pareja');
+  const coupleTxs = (transactions || []).filter(
+    t => t && t.tipo === 'pareja' && t.tipoTransaccion !== 'ingreso'
+  );
 
+  const u1Name = (profile?.user1Name || '').trim().toLowerCase();
   let totalCoupleSpent = 0;
   let user1Paid = 0;
   let user2Paid = 0;
@@ -187,7 +190,11 @@ export function calculateCoupleBalances(
     const amount = tx.monto || 0;
     totalCoupleSpent += amount;
 
-    if (tx.pagadoPor === 'user1') {
+    const payerRaw = (tx.pagadoPor || '').trim().toLowerCase();
+    const isPayerUser1 =
+      payerRaw === 'user1' || (u1Name.length > 0 && payerRaw === u1Name);
+
+    if (isPayerUser1) {
       user1Paid += amount;
     } else {
       user2Paid += amount;

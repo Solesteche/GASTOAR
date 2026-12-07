@@ -131,6 +131,7 @@ export interface Budgets {
   endDate?: string;
   income?: number;
   createdAt?: string;
+  updatedAt?: number;
 }
 
 export interface UserAccount {
@@ -194,6 +195,8 @@ export interface Goal {
   descripcion?: string;
   historial?: GoalContribution[];
   createdAt: number;
+  updatedAt?: number;
+  deletedAt?: number;
   completada?: boolean;
 }
 
@@ -340,6 +343,17 @@ export interface Vencimiento {
   isPaid?: boolean;       // si ya fue pagado
   isRecurring?: boolean;  // si se repite cada mes
   notes?: string;         // nota opcional
+  provider?: string;
+  categorySlug?: string;
+  closeDay?: number;
+  paymentCode?: string;
+  autoDebit?: boolean;
+  lastDigits?: string;
+  reminderDaysBeforeDue?: number;
+  paidAt?: number;
+  paidMonth?: string;
+  updatedAt?: number;
+  deletedAt?: number;
 }
 
 // ─── Modo Inflación IPC (Plan Pro) ────────────────────────────────────────────

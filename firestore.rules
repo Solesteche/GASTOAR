@@ -70,6 +70,7 @@ service cloud.firestore {
                'accountCode', 'ownerUid', 'ownerEmail',
                'user1Name', 'user2Name', 'memberUids',
                'members', 'sharedTransactions', 'settlementHistory',
+               'sharedBudgets', 'sharedGoals', 'sharedVencimientos',
                'createdAt', 'updatedAt'
              ]) &&
              data.accountCode is string && data.accountCode == accountCode &&
@@ -83,6 +84,9 @@ service cloud.firestore {
              (!('user2Name' in data) || (data.user2Name is string && data.user2Name.size() <= 100)) &&
              (!('sharedTransactions' in data) || (data.sharedTransactions is list && data.sharedTransactions.size() <= 2000)) &&
              (!('settlementHistory' in data) || (data.settlementHistory is list && data.settlementHistory.size() <= 500)) &&
+             (!('sharedBudgets' in data) || data.sharedBudgets is map) &&
+             (!('sharedGoals' in data) || (data.sharedGoals is list && data.sharedGoals.size() <= 200)) &&
+             (!('sharedVencimientos' in data) || (data.sharedVencimientos is list && data.sharedVencimientos.size() <= 500)) &&
              (!('createdAt' in data) || data.createdAt is number);
     }
 
@@ -143,7 +147,9 @@ service cloud.firestore {
             request.auth.uid in existing().memberUids &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'user1Name', 'user2Name', 'members', 'memberUids',
-              'sharedTransactions', 'settlementHistory', 'updatedAt'
+              'sharedTransactions', 'settlementHistory',
+              'sharedBudgets', 'sharedGoals', 'sharedVencimientos',
+              'updatedAt'
             ])
           ) ||
           (

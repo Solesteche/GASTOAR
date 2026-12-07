@@ -21,7 +21,7 @@ import {
   Share2
 } from 'lucide-react';
 import { CoupleProfile, Transaction, CategoryMap, CategoryColors } from '../types';
-import { formatCurrency, formatDateEs } from '../utils/formatters';
+import { calculateCoupleBalances, formatCurrency, formatDateEs } from '../utils/formatters';
 
 interface CoupleBalanceSectionProps {
   transactions: Transaction[];
@@ -66,39 +66,95 @@ export const CoupleBalanceSection: React.FC<CoupleBalanceSectionProps> = ({
   const currentUserName = isUser1 ? profile.user1Name : profile.user2Name;
   const partnerName = isUser1 ? profile.user2Name : profile.user1Name;
 
-  const isEven = debtInfo.debtAmount <= 0.01;
-  const currentUserOwes = isUser1
-    ? debtInfo.whoOwesWhom === 'user1_owes_user2'
-    : debtInfo.whoOwesWhom === 'user2_owes_user1';
-
   // Filters state
   const [searchTerm, setSearchTerm] = useState('');
   const [payerFilter, setPayerFilter] = useState<'ALL' | 'user1' | 'user2'>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
 
-  // Filter only couple transactions
-  const coupleTransactions = useMemo(() => {
-    return transactions.filter(t => t && t.tipo === 'pareja');
+  const currentMonthKey = useMemo(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  }, []);
+
+  // Only shared EXPENSES (exclude incomes so salaries never inflate shared debt/totals)
+  const coupleExpenseTransactions = useMemo(() => {
+    return transactions.filter(t => t && t.tipo === 'pareja' && t.tipoTransaccion !== 'ingreso');
   }, [transactions]);
+
+  const availableMonths = useMemo(() => {
+    const monthSet = new Set<string>();
+    monthSet.add(currentMonthKey);
+    transactions.forEach(t => {
+      if (t && t.tipo === 'pareja' && t.fecha && t.fecha.length >= 7) {
+        monthSet.add(t.fecha.slice(0, 7));
+      }
+    });
+    return Array.from(monthSet).sort((a, b) => b.localeCompare(a));
+  }, [transactions, currentMonthKey]);
+
+  const [monthFilter, setMonthFilter] = useState<string>(() => currentMonthKey);
+
+  const formatMonthLabelEs = (mesKey: string) => {
+    if (mesKey === 'ALL') return 'Todo el historial';
+    const [y, m] = mesKey.split('-').map(Number);
+    if (!y || !m) return mesKey;
+    const label = new Date(y, m - 1, 1).toLocaleDateString('es-AR', { month: 'long', year: 'numeric' });
+    return label.charAt(0).toUpperCase() + label.slice(1);
+  };
+
+  // Expenses scoped to selected period
+  const coupleTransactions = useMemo(() => {
+    if (monthFilter === 'ALL') return coupleExpenseTransactions;
+    return coupleExpenseTransactions.filter(t => (t.fecha || '').startsWith(monthFilter));
+  }, [coupleExpenseTransactions, monthFilter]);
+
+  // Shared incomes in selected period (shown strictly separately for transparency)
+  const periodSharedIncomesTotal = useMemo(() => {
+    return transactions
+      .filter(t => {
+        if (!t || t.tipo !== 'pareja' || t.tipoTransaccion !== 'ingreso') return false;
+        if (monthFilter !== 'ALL' && !(t.fecha || '').startsWith(monthFilter)) return false;
+        return true;
+      })
+      .reduce((acc, t) => acc + (Number(t.monto) || 0), 0);
+  }, [transactions, monthFilter]);
+
+  const periodDebtInfo = useMemo(() => {
+    if (monthFilter === 'ALL') return debtInfo;
+    return calculateCoupleBalances(coupleTransactions, profile);
+  }, [monthFilter, debtInfo, coupleTransactions, profile]);
+
+  const isEven = periodDebtInfo.debtAmount <= 0.01;
+  const currentUserOwes = isUser1
+    ? periodDebtInfo.whoOwesWhom === 'user1_owes_user2'
+    : periodDebtInfo.whoOwesWhom === 'user2_owes_user1';
+
+  const u1NameLower = (profile.user1Name || '').trim().toLowerCase();
+  const isTxUser1Payer = (tx: Transaction) => {
+    const raw = (tx.pagadoPor || '').trim().toLowerCase();
+    return raw === 'user1' || (u1NameLower.length > 0 && raw === u1NameLower);
+  };
 
   const filteredCoupleTransactions = useMemo(() => {
     return coupleTransactions.filter(t => {
       if (searchTerm.trim()) {
         const q = searchTerm.toLowerCase();
+        const conceptMatch = (t.concepto || '').toLowerCase().includes(q);
         const descMatch = (t.descripcion || '').toLowerCase().includes(q);
         const catMatch = (t.categoria || '').toLowerCase().includes(q);
         const subMatch = (t.subcategoria || '').toLowerCase().includes(q);
-        if (!descMatch && !catMatch && !subMatch) return false;
+        if (!conceptMatch && !descMatch && !catMatch && !subMatch) return false;
       }
-      if (payerFilter !== 'ALL' && t.pagadoPor !== payerFilter) {
-        return false;
+      if (payerFilter !== 'ALL') {
+        const txPayerRole = isTxUser1Payer(t) ? 'user1' : 'user2';
+        if (txPayerRole !== payerFilter) return false;
       }
       if (categoryFilter !== 'ALL' && t.categoria !== categoryFilter) {
         return false;
       }
       return true;
     }).sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime());
-  }, [coupleTransactions, searchTerm, payerFilter, categoryFilter]);
+  }, [coupleTransactions, searchTerm, payerFilter, categoryFilter, u1NameLower]);
 
   const availableCategories = useMemo(() => {
     const set = new Set<string>();
@@ -108,13 +164,13 @@ export const CoupleBalanceSection: React.FC<CoupleBalanceSectionProps> = ({
     return Array.from(set);
   }, [coupleTransactions]);
 
-  const currentUserPaid = isUser1 ? debtInfo.user1Paid : debtInfo.user2Paid;
-  const partnerPaid = isUser1 ? debtInfo.user2Paid : debtInfo.user1Paid;
+  const currentUserPaid = isUser1 ? periodDebtInfo.user1Paid : periodDebtInfo.user2Paid;
+  const partnerPaid = isUser1 ? periodDebtInfo.user2Paid : periodDebtInfo.user1Paid;
 
   const currentUserPercent = useMemo(() => {
-    if (debtInfo.totalCoupleSpent <= 0) return 0;
-    return Math.min(100, Math.max(0, Math.round((currentUserPaid / debtInfo.totalCoupleSpent) * 100)));
-  }, [currentUserPaid, debtInfo.totalCoupleSpent]);
+    if (periodDebtInfo.totalCoupleSpent <= 0) return 0;
+    return Math.min(100, Math.max(0, Math.round((currentUserPaid / periodDebtInfo.totalCoupleSpent) * 100)));
+  }, [currentUserPaid, periodDebtInfo.totalCoupleSpent]);
 
   return (
     <div className="space-y-4 max-w-4xl mx-auto font-sans pb-16">
@@ -177,24 +233,26 @@ export const CoupleBalanceSection: React.FC<CoupleBalanceSectionProps> = ({
         className="text-white rounded-3xl p-6 sm:p-7 shadow-xl border border-purple-300/30 relative overflow-hidden"
       >
         <div className="w-full">
-          <p className="text-xs sm:text-sm font-medium text-white/80 mb-1.5 tracking-wide">
-            Saldo total compartido
-          </p>
-          <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
-            <h2 className="text-[32px] sm:text-4xl font-black font-outfit text-white tracking-tight leading-none truncate">
-              {formatCurrency(debtInfo.totalCoupleSpent, profile.currency)}
-            </h2>
+          <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
+            <p className="text-xs sm:text-sm font-medium text-white/80 tracking-wide">
+              Total gastos compartidos · {formatMonthLabelEs(monthFilter)}
+            </p>
             {profile.accountCode && (
               <span className="text-xs text-white/80 font-mono">
                 Sala: {profile.accountCode}
               </span>
             )}
           </div>
+          <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
+            <h2 className="text-[32px] sm:text-4xl font-black font-outfit text-white tracking-tight leading-none truncate">
+              {formatCurrency(periodDebtInfo.totalCoupleSpent, profile.currency)}
+            </h2>
+          </div>
           <div className="h-1.5 rounded-full overflow-hidden mb-3 bg-white/20">
             <div
               className="h-full rounded-full transition-all duration-700 bg-gradient-to-r from-[#FFA234] via-[#F97316] to-[#F95420]"
               style={{ 
-                width: `${Math.min(100, Math.max(debtInfo.totalCoupleSpent > 0 ? 5 : 0, currentUserPercent))}%`, 
+                width: `${Math.min(100, Math.max(periodDebtInfo.totalCoupleSpent > 0 ? 5 : 0, currentUserPercent))}%`, 
               }}
             />
           </div>
@@ -207,8 +265,13 @@ export const CoupleBalanceSection: React.FC<CoupleBalanceSectionProps> = ({
               <span className="font-semibold text-emerald-300">{formatCurrency(partnerPaid, profile.currency)}</span>
             </span>
             <span>•</span>
-            <span>{coupleTransactions.length} movimientos en común</span>
+            <span>{coupleTransactions.length} gastos compartidos</span>
           </div>
+          {periodSharedIncomesTotal > 0 && (
+            <p className="text-[11px] text-emerald-200/95 font-medium mt-2">
+              Ingresos conjuntos del período: +{formatCurrency(periodSharedIncomesTotal, profile.currency)} (no se suman como gastos)
+            </p>
+          )}
         </div>
       </div>
 
@@ -256,7 +319,7 @@ export const CoupleBalanceSection: React.FC<CoupleBalanceSectionProps> = ({
               <span className={`text-2xl font-black font-outfit ${
                 currentUserOwes ? 'text-rose-600' : 'text-[#6F2EC5]'
               }`}>
-                {formatCurrency(debtInfo.debtAmount, profile.currency)}
+                {formatCurrency(periodDebtInfo.debtAmount, profile.currency)}
               </span>
               <button
                 type="button"
@@ -275,12 +338,12 @@ export const CoupleBalanceSection: React.FC<CoupleBalanceSectionProps> = ({
         {/* Total Compartido */}
         <div className="p-4 rounded-3xl bg-white border border-slate-200/80 shadow-2xs">
           <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
-            Total Compartido
+            Gastos Compartidos
           </span>
           <span className="text-xl sm:text-2xl font-black text-slate-900 font-outfit">
-            {formatCurrency(debtInfo.totalCoupleSpent, profile.currency)}
+            {formatCurrency(periodDebtInfo.totalCoupleSpent, profile.currency)}
           </span>
-          <p className="text-[10px] text-slate-400 mt-0.5">En común este período</p>
+          <p className="text-[10px] text-slate-400 mt-0.5">{formatMonthLabelEs(monthFilter)}</p>
         </div>
 
         {/* User 1 Paid */}
@@ -292,10 +355,10 @@ export const CoupleBalanceSection: React.FC<CoupleBalanceSectionProps> = ({
             <User className="w-3.5 h-3.5 text-slate-400" />
           </div>
           <span className="text-xl sm:text-2xl font-black text-slate-900 font-outfit">
-            {formatCurrency(debtInfo.user1Paid, profile.currency)}
+            {formatCurrency(periodDebtInfo.user1Paid, profile.currency)}
           </span>
           <p className="text-[10px] text-slate-500 mt-0.5">
-            Le correspondía: {formatCurrency(debtInfo.user1ShouldPay, profile.currency)}
+            Le correspondía: {formatCurrency(periodDebtInfo.user1ShouldPay, profile.currency)}
           </p>
         </div>
 
@@ -308,10 +371,10 @@ export const CoupleBalanceSection: React.FC<CoupleBalanceSectionProps> = ({
             <User className="w-3.5 h-3.5 text-slate-400" />
           </div>
           <span className="text-xl sm:text-2xl font-black text-slate-900 font-outfit">
-            {formatCurrency(debtInfo.user2Paid, profile.currency)}
+            {formatCurrency(periodDebtInfo.user2Paid, profile.currency)}
           </span>
           <p className="text-[10px] text-slate-500 mt-0.5">
-            Le correspondía: {formatCurrency(debtInfo.user2ShouldPay, profile.currency)}
+            Le correspondía: {formatCurrency(periodDebtInfo.user2ShouldPay, profile.currency)}
           </p>
         </div>
 
@@ -321,7 +384,7 @@ export const CoupleBalanceSection: React.FC<CoupleBalanceSectionProps> = ({
             Diferencia a Ajustar
           </span>
           <span className={`text-xl sm:text-2xl font-black font-outfit ${isEven ? 'text-emerald-600' : 'text-[#6F2EC5]'}`}>
-            {isEven ? '$ 0' : formatCurrency(debtInfo.debtAmount, profile.currency)}
+            {isEven ? '$ 0' : formatCurrency(periodDebtInfo.debtAmount, profile.currency)}
           </span>
           <p className="text-[10px] text-slate-400 mt-0.5">
             {isEven ? 'Equilibrio total' : currentUserOwes ? 'Saldo a pagar' : 'Saldo a favor'}
@@ -344,6 +407,18 @@ export const CoupleBalanceSection: React.FC<CoupleBalanceSectionProps> = ({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {/* Month / Period Filter */}
+            <select
+              value={monthFilter}
+              onChange={e => setMonthFilter(e.target.value)}
+              className="bg-purple-50 border border-purple-200 rounded-xl px-3 py-2 text-xs font-bold text-[#6F2EC5] focus:outline-none focus:ring-2 focus:ring-purple-400"
+            >
+              {availableMonths.map(mk => (
+                <option key={mk} value={mk}>{formatMonthLabelEs(mk)}</option>
+              ))}
+              <option value="ALL">Todo el historial</option>
+            </select>
+
             {/* Payer Filter */}
             <select
               value={payerFilter}
@@ -389,11 +464,34 @@ export const CoupleBalanceSection: React.FC<CoupleBalanceSectionProps> = ({
         {filteredCoupleTransactions.length > 0 ? (
           <div className="divide-y divide-slate-100">
             {filteredCoupleTransactions.map(tx => {
-              const whoPaid = tx.pagadoPor === 'user1' ? profile.user1Name : profile.user2Name;
-              const isCurrentUserPayer = 
-                (isUser1 && tx.pagadoPor === 'user1') || (!isUser1 && tx.pagadoPor === 'user2');
+              const payerIsUser1 = isTxUser1Payer(tx);
+              const whoPaid = payerIsUser1 ? profile.user1Name : profile.user2Name;
+              const isCurrentUserPayer = (isUser1 && payerIsUser1) || (!isUser1 && !payerIsUser1);
               const catColor = categoryColors[tx.categoria] || '#6F2EC5';
-              const halfAmount = tx.monto / 2;
+              const splitLabel =
+                tx.splitType === '60_40'
+                  ? '60/40'
+                  : tx.splitType === '70_30'
+                    ? '70/30'
+                    : tx.splitType === '100_user1' || tx.splitType === '100_user2'
+                      ? '100/0'
+                      : tx.splitType === 'custom_percent' && tx.user1Percent !== undefined && tx.user2Percent !== undefined
+                        ? `${tx.user1Percent}/${tx.user2Percent}`
+                        : '50/50';
+              const userShareAmount =
+                tx.splitType === 'custom_amount'
+                  ? (isUser1 ? (tx.user1Amount ?? tx.monto / 2) : (tx.user2Amount ?? tx.monto / 2))
+                  : tx.splitType === '60_40'
+                    ? tx.monto * (isUser1 ? 0.6 : 0.4)
+                    : tx.splitType === '70_30'
+                      ? tx.monto * (isUser1 ? 0.7 : 0.3)
+                      : tx.splitType === '100_user1'
+                        ? (isUser1 ? tx.monto : 0)
+                        : tx.splitType === '100_user2'
+                          ? (isUser1 ? 0 : tx.monto)
+                          : tx.splitType === 'custom_percent' && tx.user1Percent !== undefined && tx.user2Percent !== undefined
+                            ? tx.monto * ((isUser1 ? tx.user1Percent : tx.user2Percent) / 100)
+                            : tx.monto / 2;
 
               return (
                 <div
@@ -430,7 +528,7 @@ export const CoupleBalanceSection: React.FC<CoupleBalanceSectionProps> = ({
                       </div>
 
                       <h3 className="font-extrabold text-sm text-slate-900 truncate">
-                        {tx.descripcion}
+                        {tx.concepto || tx.descripcion || 'Gasto compartido'}
                       </h3>
 
                       <div className="flex items-center gap-2 text-xs text-slate-500 flex-wrap">
@@ -440,7 +538,7 @@ export const CoupleBalanceSection: React.FC<CoupleBalanceSectionProps> = ({
                         </span>
                         <span>•</span>
                         <span className="font-mono text-[11px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md">
-                          División 50/50
+                          División {splitLabel}
                         </span>
                         {tx.metodoPago && (
                           <>
@@ -459,7 +557,7 @@ export const CoupleBalanceSection: React.FC<CoupleBalanceSectionProps> = ({
                         {formatCurrency(tx.monto, profile.currency)}
                       </span>
                       <span className="text-[11px] text-slate-500 font-medium">
-                        Tu parte: <strong>{formatCurrency(halfAmount, profile.currency)}</strong>
+                        Tu parte: <strong>{formatCurrency(userShareAmount, profile.currency)}</strong>
                       </span>
                     </div>
 

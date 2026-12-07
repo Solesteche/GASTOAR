@@ -2770,6 +2770,9 @@ app.post("/api/couple/join", (req, res) => {
         settlementHistory: Array.isArray(ownerData?.settlementHistory)
           ? ownerData.settlementHistory
           : [],
+        budgets: ownerData?.budgets || undefined,
+        goals: Array.isArray(ownerData?.goals) ? ownerData.goals : [],
+        vencimientos: Array.isArray(ownerData?.vencimientos) ? ownerData.vencimientos : [],
         profile: ownerData?.profile || {
           accountCode: cleanTargetCode,
           user1Name: ownerUser?.name || "Usuario 1",
@@ -2889,6 +2892,9 @@ app.post("/api/couple/join", (req, res) => {
         (t: any) => t && t.tipo === "pareja"
       ),
       settlementHistory: updatedRoom.settlementHistory || [],
+      sharedBudgets: updatedRoom.budgets || undefined,
+      sharedGoals: Array.isArray(updatedRoom.goals) ? updatedRoom.goals : [],
+      sharedVencimientos: Array.isArray(updatedRoom.vencimientos) ? updatedRoom.vencimientos : [],
     });
   } catch (err: any) {
     console.error("Error in /api/couple/join:", err);
@@ -2909,6 +2915,9 @@ app.post("/api/couple/sync", (req, res) => {
       partnerName,
       sharedTransactions,
       settlementHistory,
+      sharedBudgets,
+      sharedGoals,
+      sharedVencimientos,
     } = req.body || {};
 
     const cleanCode = normalizeServerAccountCode(accountCode);
@@ -2924,6 +2933,8 @@ app.post("/api/couple/sync", (req, res) => {
     const room: UserDataPayload = db.accountsData[cleanCode] || {
       transactions: [],
       settlementHistory: [],
+      goals: [],
+      vencimientos: [],
       members: [],
       ownerEmail: mappedOwnerEmail || undefined,
       updatedAt: now,
@@ -2964,6 +2975,74 @@ app.post("/api/couple/sync", (req, res) => {
     if (Array.isArray(settlementHistory)) {
       for (const st of settlementHistory) {
         if (st?.id) settlementMap.set(st.id, st);
+      }
+    }
+
+    const goalMap = new Map<string, any>();
+    for (const g of room.goals || []) {
+      if (g?.id) goalMap.set(g.id, g);
+    }
+    if (Array.isArray(sharedGoals)) {
+      for (const g of sharedGoals) {
+        if (!g?.id) continue;
+        const prev = goalMap.get(g.id);
+        if (!prev) {
+          goalMap.set(g.id, g);
+        } else if (g.deletedAt && !prev.deletedAt) {
+          goalMap.set(g.id, { ...prev, ...g, deletedAt: g.deletedAt });
+        } else if (!g.deletedAt && prev.deletedAt) {
+          continue;
+        } else {
+          const prevTs = Number(prev.updatedAt || prev.createdAt || 0);
+          const nextTs = Number(g.updatedAt || g.createdAt || 0);
+          if (nextTs > prevTs) {
+            goalMap.set(g.id, { ...prev, ...g });
+          }
+        }
+      }
+    }
+
+    const vencMap = new Map<string, any>();
+    for (const v of room.vencimientos || []) {
+      if (v?.id) vencMap.set(v.id, v);
+    }
+    if (Array.isArray(sharedVencimientos)) {
+      for (const v of sharedVencimientos) {
+        if (!v?.id) continue;
+        const prev = vencMap.get(v.id);
+        if (!prev) {
+          vencMap.set(v.id, v);
+        } else if (v.deletedAt && !prev.deletedAt) {
+          vencMap.set(v.id, { ...prev, ...v, deletedAt: v.deletedAt });
+        } else if (!v.deletedAt && prev.deletedAt) {
+          continue;
+        } else {
+          const prevTs = Number(prev.updatedAt || 0);
+          const nextTs = Number(v.updatedAt || 0);
+          if (nextTs > prevTs) {
+            vencMap.set(v.id, { ...prev, ...v });
+          }
+        }
+      }
+    }
+
+    const hasBudgetData = (b: any) =>
+      Boolean(
+        b &&
+          typeof b === "object" &&
+          (Number(b.updatedAt || 0) > 0 ||
+            Object.values(b.categories || {}).some((val: any) => Number(val || 0) > 0) ||
+            Object.values(b.subcategories || {}).some((val: any) => Number(val || 0) > 0) ||
+            b.name ||
+            b.income)
+      );
+    let mergedBudgets = room.budgets;
+    if (hasBudgetData(sharedBudgets)) {
+      if (
+        !hasBudgetData(room.budgets) ||
+        Number(sharedBudgets.updatedAt || 0) > Number(room.budgets?.updatedAt || 0)
+      ) {
+        mergedBudgets = sharedBudgets;
       }
     }
 
@@ -3031,6 +3110,9 @@ app.post("/api/couple/sync", (req, res) => {
       ownerEmail: resolvedOwnerEmail,
       transactions: Array.from(txMap.values()),
       settlementHistory: Array.from(settlementMap.values()),
+      budgets: mergedBudgets,
+      goals: Array.from(goalMap.values()).slice(0, 200),
+      vencimientos: Array.from(vencMap.values()).slice(0, 500),
       members,
       profile: {
         ...(room.profile || {}),
@@ -3055,6 +3137,9 @@ app.post("/api/couple/sync", (req, res) => {
       user2Name: resolvedUser2Name,
       sharedTransactions: updatedRoom.transactions,
       settlementHistory: updatedRoom.settlementHistory,
+      sharedBudgets: updatedRoom.budgets || undefined,
+      sharedGoals: updatedRoom.goals || [],
+      sharedVencimientos: updatedRoom.vencimientos || [],
       members: updatedRoom.members,
       updatedAt: now,
     });
