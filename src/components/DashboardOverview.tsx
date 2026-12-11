@@ -21,8 +21,6 @@ import {
   FileUp,
   X,
   User,
-  Camera,
-  Mic,
 } from 'lucide-react';
 import {
   PieChart,
@@ -677,7 +675,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const ringDashOffset = ringCircumference - (budgetUsedPercent / 100) * ringCircumference;
 
   return (
-    <div className="w-full max-w-5xl mx-auto space-y-3 sm:space-y-4 pb-16 font-sans transition-colors duration-300 bg-[#FFFFFF]">
+    <div className="w-full max-w-5xl mx-auto space-y-3.5 sm:space-y-4.5 pb-16 font-sans transition-colors duration-300 bg-[#FFFFFF]">
 
       {/* ═══════════════════════════════════════════════════════════════════ */}
       {/* GREETING & RESUMEN ROW                                              */}
@@ -737,20 +735,20 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       {/* ═══════════════════════════════════════════════════════════════════ */}
       <div
         style={{ background: 'linear-gradient(135deg, #5B29D6 0%, #6A35E1 50%, #713BE8 100%)' }}
-        className="text-white rounded-2xl sm:rounded-3xl px-4 py-3 sm:px-6 sm:py-3.5 shadow-lg border border-[#6A35E1]/40 relative overflow-hidden"
+        className="text-white rounded-2xl sm:rounded-3xl px-4 py-3.5 sm:px-6 sm:py-4 shadow-lg border border-[#6A35E1]/40 relative overflow-hidden"
       >
         {/* Ambient glow in background */}
         <div className="absolute top-0 right-0 w-48 h-48 bg-white/10 rounded-full blur-2xl pointer-events-none" />
 
-        <div className="relative z-10 space-y-2 sm:space-y-2.5">
+        <div className="relative z-10 space-y-2.5">
           {/* Fila superior: Saldo a la izquierda & Círculo de porcentaje a la derecha */}
           <div className="flex items-center justify-between gap-3 sm:gap-5">
             {/* Sección Saldo */}
             <div className="flex-1 min-w-0">
-              <p className="text-[11px] sm:text-xs font-semibold text-purple-100 tracking-wide uppercase">Saldo disponible</p>
+              <p className="text-[11.5px] sm:text-[12.5px] font-semibold text-purple-100 tracking-wide uppercase">Saldo disponible</p>
 
-              <div className="flex items-center gap-2 sm:gap-2.5 mt-0.5 sm:mt-1 flex-wrap sm:flex-nowrap">
-                <h2 className={`text-2xl xs:text-3xl sm:text-3xl lg:text-4xl font-black font-outfit tracking-tight leading-none break-words ${
+              <div className="flex items-center gap-2 sm:gap-2.5 mt-1 flex-wrap sm:flex-nowrap">
+                <h2 className={`text-[25px] xs:text-[31px] sm:text-[31px] lg:text-[38px] font-black font-outfit tracking-tight leading-none break-words ${
                   availableBalance < 0 ? 'text-amber-200' : 'text-white'
                 }`}>
                   {isBalanceHidden
@@ -768,7 +766,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               </div>
 
               {/* Resumen en vivo de movimientos que forman el saldo */}
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-[10px] sm:text-[11px] font-semibold text-purple-100/95">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-[10.5px] sm:text-[11.5px] font-semibold text-purple-100/95">
                 {walletsInitialBalance > 0 && (
                   <span>
                     Cuentas:{' '}
@@ -937,37 +935,37 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         {/* Card 1: Límite de gasto diario restante */}
         <div
           style={{ background: 'linear-gradient(135deg, #5B29D6 0%, #6A35E1 50%, #713BE8 100%)' }}
-          className="text-white rounded-2xl sm:rounded-3xl px-3 py-2 sm:px-3.5 sm:py-2.5 shadow-lg border border-[#6A35E1]/40 flex flex-col justify-between"
+          className="text-white rounded-2xl sm:rounded-3xl px-3 py-2.5 sm:px-4 sm:py-3 shadow-lg border border-[#6A35E1]/40 flex flex-col justify-between"
         >
           <div>
-            <div className="flex items-center gap-1.5 sm:gap-2 mb-0.5">
-              <div className="w-5.5 h-5.5 sm:w-6.5 sm:h-6.5 rounded-lg bg-white/10 border border-white/10 flex items-center justify-center text-xs flex-shrink-0 shadow-2xs">
+            <div className="flex items-center gap-1.5 sm:gap-2 mb-1.5">
+              <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-white/10 border border-white/10 flex items-center justify-center text-xs flex-shrink-0 shadow-2xs">
                 💳
               </div>
-              <span className="text-[10px] sm:text-[11px] font-semibold text-purple-100 leading-tight">
-                Límite diario<br className="hidden xs:inline" /> restante
+              <span className="text-[11px] sm:text-xs font-semibold text-purple-100 leading-snug">
+                Límite diario restante
               </span>
             </div>
 
-            <p className="text-sm xs:text-base sm:text-lg lg:text-xl font-black text-white tracking-tight mt-0.5 tabular-nums truncate">
+            <p className="text-[15px] xs:text-[17px] sm:text-[19px] lg:text-[21px] font-black text-white tracking-tight mt-1 tabular-nums truncate leading-tight">
               {isBalanceHidden ? "$ •••••" : `$ ${dailyBudgetRemaining.toLocaleString('es-AR')}`}
             </p>
-            <p className="text-[9px] sm:text-[10px] text-purple-200/90 font-medium truncate">
+            <p className="text-[10px] sm:text-[11px] text-purple-200/90 font-medium mt-0.5 truncate leading-snug">
               {dailyLimit > 0
                 ? `de ${isBalanceHidden ? '$ •••••' : `$ ${dailyLimit.toLocaleString('es-AR')}`}`
                 : (isDemoMode ? 'de $ 26.000' : 'Sin límite')}
             </p>
           </div>
 
-          <div className="mt-0.5 sm:mt-1">
+          <div className="mt-2 pt-1.5 border-t border-white/15">
             {/* Barra afinada con Verde de progreso (#20D878) */}
-            <div className="h-1 rounded-full bg-white/20 overflow-hidden my-0.5 sm:my-1 w-full shadow-inner">
+            <div className="h-1 rounded-full bg-white/20 overflow-hidden my-1 w-full shadow-inner">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-[#20D878] to-[#16B563] transition-all duration-700"
                 style={{ width: `${dailyAvailablePercent}%` }}
               />
             </div>
-            <p className="text-[9px] sm:text-[10px] font-bold text-[#20D878]">
+            <p className="text-[10px] sm:text-[11px] font-bold text-[#20D878] leading-snug">
               {dailyAvailablePercent}% disponible
             </p>
           </div>
@@ -976,173 +974,122 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         {/* Card 2: Alerta de Categorías de Presupuesto (Exclusivo para Alertas) */}
         <div
           style={{ background: 'linear-gradient(135deg, #5B29D6 0%, #6A35E1 50%, #713BE8 100%)' }}
-          className="text-white rounded-2xl sm:rounded-3xl px-3 py-2 sm:px-3.5 sm:py-2.5 shadow-lg border border-[#6A35E1]/40 flex flex-col justify-between"
+          onClick={() => {
+            if (budgetAlertCategories.length > 0) {
+              setIsAlertsModalOpen(true);
+            }
+          }}
+          className={`text-white rounded-2xl sm:rounded-3xl px-3 py-2.5 sm:px-4 sm:py-3 shadow-lg border border-[#6A35E1]/40 flex flex-col justify-between ${
+            budgetAlertCategories.length > 0 ? 'cursor-pointer hover:brightness-105 transition-all' : ''
+          }`}
         >
-          <div>
-            <div className="flex items-center justify-between gap-1 sm:gap-2 mb-0.5">
-              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                <div className={`w-5.5 h-5.5 sm:w-6.5 sm:h-6.5 rounded-lg flex items-center justify-center text-xs flex-shrink-0 shadow-2xs border ${
-                  budgetAlertCategories.length > 0
-                    ? 'bg-amber-500/20 border-amber-400/30 text-amber-300'
-                    : 'bg-[#20D878]/20 border-[#20D878]/30 text-[#20D878]'
-                }`}>
-                  {budgetAlertCategories.length > 0 ? (
-                    <AlertTriangle className="w-3 h-3 text-amber-300" />
-                  ) : (
-                    <CheckCircle2 className="w-3 h-3 text-[#20D878]" />
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <span className="text-[10px] sm:text-[11px] font-semibold text-purple-100 leading-tight block truncate">
-                    Alerta presupuesto
-                  </span>
-                  <span className="text-[8px] sm:text-[9px] text-purple-200/80 block leading-tight truncate">
-                    Por categoría
-                  </span>
-                </div>
-              </div>
+          {(() => {
+            const topAlertCat = budgetAlertCategories[0];
+            const hasAlerts = budgetAlertCategories.length > 0;
+            const hasExceeded = budgetAlertCategories.some(c => c.status === 'exceeded');
 
-              {/* Badge interactivo / botón modal */}
-              {budgetAlertCategories.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => setIsAlertsModalOpen(true)}
-                  className={`px-1.5 py-0.2 rounded-full text-[8px] sm:text-[9px] font-bold border flex items-center gap-0.5 shrink-0 transition-transform active:scale-95 cursor-pointer shadow-xs ${
-                    budgetAlertCategories.some(c => c.status === 'exceeded')
-                      ? 'bg-rose-500/25 text-rose-200 border-rose-400/40 hover:bg-rose-500/35'
-                      : 'bg-amber-500/25 text-amber-200 border-amber-400/40 hover:bg-amber-500/35'
-                  }`}
-                  title="Ver detalle completo de alertas"
-                >
-                  <AlertTriangle className="w-2 h-2 hidden xs:inline" />
-                  <span>{budgetAlertCategories.length}</span>
-                  <ChevronRight className="w-2 h-2 opacity-70" />
-                </button>
-              ) : (
-                <span className="px-1.5 py-0.2 rounded-full text-[8px] sm:text-[9px] font-bold bg-[#20D878]/20 text-[#20D878] border border-[#20D878]/30 flex items-center gap-0.5 shrink-0 shadow-xs">
-                  <CheckCircle2 className="w-2 h-2 hidden xs:inline" />
-                  <span>Al día</span>
-                </span>
-              )}
-            </div>
-
-            <div className="mt-0.5">
-              <p className="text-sm xs:text-base sm:text-lg lg:text-xl font-black text-white tracking-tight tabular-nums flex items-baseline gap-1">
-                <span>
-                  {budgetAlertCategories.length > 0
-                    ? `${budgetAlertCategories.length} en alerta`
-                    : '0 en alerta'}
-                </span>
-              </p>
-              <p className="text-[9px] sm:text-[10px] text-purple-200/90 font-medium truncate">
-                {budgetAlertCategories.length > 0
-                  ? (budgetAlertCategories.filter(c => c.status === 'exceeded').length > 0
-                      ? `${budgetAlertCategories.filter(c => c.status === 'exceeded').length} superó 100%`
-                      : `Cerca de límite (${alertThreshold}%)`)
-                  : `Bajo control (<${alertThreshold}%)`}
-              </p>
-            </div>
-          </div>
-
-          {/* Contenido de alertas con barras de progreso afinadas */}
-          <div className="mt-1 pt-1 border-t border-white/15">
-            {budgetAlertCategories.length > 0 ? (
-              <div className="space-y-1">
-                {budgetAlertCategories.slice(0, 1).map((cat) => {
-                  const isExceeded = cat.status === 'exceeded';
-                  return (
-                    <div key={cat.name} className="space-y-0.5">
-                      <div className="flex items-center justify-between text-[9px] sm:text-[10px]">
-                        <span className="font-semibold text-white truncate flex items-center gap-1 min-w-0">
-                          <span
-                            className="w-1.5 h-1.5 rounded-full shrink-0"
-                            style={{ backgroundColor: cat.color }}
-                          />
-                          <span className="truncate">{cat.name}</span>
-                        </span>
-                        <div className="flex items-center gap-1 shrink-0 ml-1">
-                          <span className={`text-[8px] font-black px-1 rounded ${
-                            isExceeded
-                              ? 'bg-rose-500/30 text-rose-200 border border-rose-500/40'
-                              : 'bg-amber-500/30 text-amber-200 border border-amber-500/40'
-                          }`}>
-                            {cat.pct}%
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Barra afinada individual de categoría en alerta (h-1 / 4px) */}
-                      <div className="h-1 rounded-full bg-white/20 overflow-hidden w-full shadow-inner">
-                        <div
-                          className={`h-full rounded-full transition-all duration-700 ${
-                            isExceeded
-                              ? 'bg-gradient-to-r from-rose-500 to-red-600'
-                              : 'bg-gradient-to-r from-amber-400 to-[#F95420]'
-                          }`}
-                          style={{ width: `${Math.min(100, cat.pct)}%` }}
-                        />
-                      </div>
+            return (
+              <>
+                <div>
+                  <div className="flex items-center gap-1.5 sm:gap-2 mb-1.5">
+                    <div className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center text-xs flex-shrink-0 shadow-2xs border ${
+                      hasAlerts
+                        ? 'bg-amber-500/20 border-amber-400/30 text-amber-300'
+                        : 'bg-[#20D878]/20 border-[#20D878]/30 text-[#20D878]'
+                    }`}>
+                      {hasAlerts ? (
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[#20D878]" />
+                      )}
                     </div>
-                  );
-                })}
-
-                <div className="flex items-center justify-between">
-                  {budgetAlertCategories.length > 1 ? (
-                    <span className="text-[8px] text-purple-200/80 font-medium">
-                      +{budgetAlertCategories.length - 1} más
+                    <span className="text-[11px] sm:text-xs font-semibold text-purple-100 leading-snug">
+                      Alerta presupuesto
                     </span>
-                  ) : <span />}
-                  <button
-                    type="button"
-                    onClick={() => setIsAlertsModalOpen(true)}
-                    className="text-[8px] sm:text-[9px] font-bold text-purple-200 hover:text-white transition-colors cursor-pointer flex items-center gap-0.5 ml-auto"
-                  >
-                    Ver detalle
-                    <ChevronRight className="w-2 h-2" />
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div>
-                {/* Barra afinada de estado óptimo (#20D878 Verde brillante) */}
-                <div className="h-1 rounded-full bg-white/20 overflow-hidden my-0.5 sm:my-1 w-full shadow-inner">
-                  <div className="h-full rounded-full bg-gradient-to-r from-[#20D878] to-[#16B563] w-full" />
-                </div>
-                <div className="flex items-center justify-between text-[9px] sm:text-[10px]">
-                  <p className="font-bold text-[#20D878] flex items-center gap-1 truncate">
-                    <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
-                    <span className="truncate">Al día</span>
+                  </div>
+
+                  <p className="text-[15px] xs:text-[17px] sm:text-[19px] lg:text-[21px] font-black text-white tracking-tight mt-1 tabular-nums truncate leading-tight">
+                    {hasAlerts
+                      ? `${budgetAlertCategories.length} en alerta`
+                      : '0 en alerta'}
                   </p>
-                  {onOpenBudgetModal && (
-                    <button
-                      type="button"
-                      onClick={onOpenBudgetModal}
-                      className="text-[8px] sm:text-[9px] text-purple-200 hover:text-white font-medium cursor-pointer shrink-0 ml-1"
-                    >
-                      Ajustar
-                    </button>
-                  )}
+                  <p className="text-[10px] sm:text-[11px] text-purple-200/90 font-medium mt-0.5 truncate leading-snug">
+                    {hasAlerts && topAlertCat
+                      ? `${topAlertCat.name} · ${topAlertCat.pct}%${budgetAlertCategories.length > 1 ? ` (+${budgetAlertCategories.length - 1})` : ''}`
+                      : 'Todo bajo control'}
+                  </p>
                 </div>
-              </div>
-            )}
-          </div>
+
+                <div className="mt-2 pt-1.5 border-t border-white/15">
+                  <div className="h-1 rounded-full bg-white/20 overflow-hidden my-1 w-full shadow-inner">
+                    <div
+                      className={`h-full rounded-full transition-all duration-700 ${
+                        hasAlerts && topAlertCat
+                          ? (topAlertCat.status === 'exceeded'
+                              ? 'bg-gradient-to-r from-rose-500 to-red-600'
+                              : 'bg-gradient-to-r from-amber-400 to-[#F95420]')
+                          : 'bg-gradient-to-r from-[#20D878] to-[#16B563]'
+                      }`}
+                      style={{ width: `${hasAlerts && topAlertCat ? Math.min(100, topAlertCat.pct) : 100}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] sm:text-[11px] leading-snug">
+                    {hasAlerts ? (
+                      <>
+                        <p className={`font-bold truncate ${hasExceeded ? 'text-rose-200' : 'text-amber-300'}`}>
+                          {hasExceeded ? 'Superó límite' : 'Cerca del límite'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setIsAlertsModalOpen(true);
+                          }}
+                          className="text-[10px] sm:text-[11px] font-bold text-purple-100 hover:text-white transition-colors cursor-pointer flex items-center gap-0.5 shrink-0 ml-1"
+                        >
+                          <span>Ver detalle</span>
+                          <ChevronRight className="w-2.5 h-2.5" />
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <p className="font-bold text-[#20D878] flex items-center gap-1 truncate">
+                          <CheckCircle2 className="w-3 h-3 shrink-0" />
+                          <span className="truncate">Al día</span>
+                        </p>
+                        {onOpenBudgetModal && (
+                          <button
+                            type="button"
+                            onClick={onOpenBudgetModal}
+                            className="text-[10px] sm:text-[11px] text-purple-200 hover:text-white font-medium cursor-pointer shrink-0 ml-1"
+                          >
+                            Ajustar
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              </>
+            );
+          })()}
         </div>
       </div>
 
       {/* ═══════════════════════════════════════════════════════════════════ */}
       {/* 5. ACCIONES RÁPIDAS (ALTURA REDUCIDA)                               */}
       {/* ═══════════════════════════════════════════════════════════════════ */}
-      <div className="bg-[#FFFFFF] rounded-2xl sm:rounded-3xl px-3 py-2 sm:px-4 sm:py-2.5 border border-[#E9E4F2] shadow-xs transition-all">
-        <h4 className="text-[9px] sm:text-[10px] font-black text-[#29344D] uppercase tracking-wider mb-1.5">
+      <div className="bg-[#FFFFFF] rounded-2xl sm:rounded-3xl px-3.5 py-2.5 sm:px-4.5 sm:py-3 border border-[#E9E4F2] shadow-xs transition-all">
+        <h4 className="text-[10px] sm:text-[11px] font-black text-[#29344D] uppercase tracking-wider mb-2">
           Acciones rápidas
         </h4>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5">
           {/* Card 1: Cuentas y saldos */}
           <button
             type="button"
             onClick={() => onNavigateTab?.('wallets')}
-            className="bg-[#F7F3FC] hover:bg-[#EFE8FA] border border-[#E9E4F2] rounded-xl sm:rounded-2xl p-1.5 sm:p-2 flex flex-col justify-between h-11 sm:h-12 transition-all cursor-pointer group text-left"
+            className="bg-[#F7F3FC] hover:bg-[#EFE8FA] border border-[#E9E4F2] rounded-xl sm:rounded-2xl p-2 sm:p-2.5 flex flex-col justify-between h-12 sm:h-[52px] transition-all cursor-pointer group text-left"
           >
             <div className="flex items-center justify-between w-full">
               <div className="w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-md sm:rounded-lg bg-white/90 text-[#6A35E1] flex items-center justify-center shadow-2xs">
@@ -1150,7 +1097,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               </div>
               <ChevronRight className="w-2.5 h-2.5 text-[#6A35E1] group-hover:translate-x-0.5 transition-transform" />
             </div>
-            <span className="text-[10px] sm:text-[11px] font-bold text-[#29344D] leading-tight truncate">
+            <span className="text-[10.5px] sm:text-[11.5px] font-bold text-[#29344D] leading-tight truncate">
               Cuentas y saldos
             </span>
           </button>
@@ -1159,7 +1106,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           <button
             type="button"
             onClick={() => onNavigateTab?.('installments')}
-            className="bg-[#FFF1F5] hover:bg-[#FFE4ED] border border-[#FCDCE7] rounded-xl sm:rounded-2xl p-1.5 sm:p-2 flex flex-col justify-between h-11 sm:h-12 transition-all cursor-pointer group text-left"
+            className="bg-[#FFF1F5] hover:bg-[#FFE4ED] border border-[#FCDCE7] rounded-xl sm:rounded-2xl p-2 sm:p-2.5 flex flex-col justify-between h-12 sm:h-[52px] transition-all cursor-pointer group text-left"
           >
             <div className="flex items-center justify-between w-full">
               <div className="w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-md sm:rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center shadow-2xs">
@@ -1167,46 +1114,12 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               </div>
               <ChevronRight className="w-2.5 h-2.5 text-rose-500 group-hover:translate-x-0.5 transition-transform" />
             </div>
-            <span className="text-[10px] sm:text-[11px] font-bold text-[#29344D] leading-tight truncate">
+            <span className="text-[10.5px] sm:text-[11.5px] font-bold text-[#29344D] leading-tight truncate">
               Cuotas
             </span>
           </button>
 
-          {/* Card 3: Escanear comprobante */}
-          <button
-            type="button"
-            onClick={() => onOpenImageModal?.()}
-            className="bg-[#F4EEFF] hover:bg-[#EAE0FF] border border-[#DFD1FA] rounded-xl sm:rounded-2xl p-1.5 sm:p-2 flex flex-col justify-between h-11 sm:h-12 transition-all cursor-pointer group text-left"
-          >
-            <div className="flex items-center justify-between w-full">
-              <div className="w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-md sm:rounded-lg bg-[#6936F5] text-white flex items-center justify-center shadow-2xs">
-                <Camera className="w-3 h-3" />
-              </div>
-              <ChevronRight className="w-2.5 h-2.5 text-[#6936F5] group-hover:translate-x-0.5 transition-transform" />
-            </div>
-            <span className="text-[10px] sm:text-[11px] font-bold text-[#29344D] leading-tight truncate">
-              Escanear foto
-            </span>
-          </button>
-
-          {/* Card 4: Gasto por voz */}
-          <button
-            type="button"
-            onClick={() => onOpenVoiceModal?.()}
-            className="bg-[#FFF4EF] hover:bg-[#FFE9DF] border border-[#FADAD0] rounded-xl sm:rounded-2xl p-1.5 sm:p-2 flex flex-col justify-between h-11 sm:h-12 transition-all cursor-pointer group text-left"
-          >
-            <div className="flex items-center justify-between w-full">
-              <div className="w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-md sm:rounded-lg bg-[#F95420] text-white flex items-center justify-center shadow-2xs">
-                <Mic className="w-3 h-3" />
-              </div>
-              <ChevronRight className="w-2.5 h-2.5 text-[#F95420] group-hover:translate-x-0.5 transition-transform" />
-            </div>
-            <span className="text-[10px] sm:text-[11px] font-bold text-[#29344D] leading-tight truncate">
-              Gasto por voz
-            </span>
-          </button>
-
-          {/* Card 5: Importar resumen */}
+          {/* Card 3: Importar resumen */}
           <button
             type="button"
             onClick={() => {
@@ -1216,7 +1129,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 onNavigateTab?.('transactions');
               }
             }}
-            className="bg-[#F0F7FC] hover:bg-[#E2F0F9] border border-[#D9EAF7] rounded-xl sm:rounded-2xl p-1.5 sm:p-2 flex flex-col justify-between h-11 sm:h-12 transition-all cursor-pointer group text-left"
+            className="bg-[#F0F7FC] hover:bg-[#E2F0F9] border border-[#D9EAF7] rounded-xl sm:rounded-2xl p-2 sm:p-2.5 flex flex-col justify-between h-12 sm:h-[52px] transition-all cursor-pointer group text-left"
           >
             <div className="flex items-center justify-between w-full">
               <div className="w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-md sm:rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center shadow-2xs">
@@ -1224,16 +1137,16 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               </div>
               <ChevronRight className="w-2.5 h-2.5 text-blue-500 group-hover:translate-x-0.5 transition-transform" />
             </div>
-            <span className="text-[10px] sm:text-[11px] font-bold text-[#29344D] leading-tight truncate">
+            <span className="text-[10.5px] sm:text-[11.5px] font-bold text-[#29344D] leading-tight truncate">
               Importar resumen
             </span>
           </button>
 
-          {/* Card 6: Metas */}
+          {/* Card 4: Metas */}
           <button
             type="button"
             onClick={() => onNavigateTab?.('goals')}
-            className="bg-[#FFF8E8] hover:bg-[#FFF2D4] border border-[#FBEEC9] rounded-xl sm:rounded-2xl p-1.5 sm:p-2 flex flex-col justify-between h-11 sm:h-12 transition-all cursor-pointer group text-left"
+            className="bg-[#FFF8E8] hover:bg-[#FFF2D4] border border-[#FBEEC9] rounded-xl sm:rounded-2xl p-2 sm:p-2.5 flex flex-col justify-between h-12 sm:h-[52px] transition-all cursor-pointer group text-left"
           >
             <div className="flex items-center justify-between w-full">
               <div className="w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-md sm:rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shadow-2xs">
@@ -1241,7 +1154,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               </div>
               <ChevronRight className="w-2.5 h-2.5 text-amber-500 group-hover:translate-x-0.5 transition-transform" />
             </div>
-            <span className="text-[10px] sm:text-[11px] font-bold text-[#29344D] leading-tight truncate">
+            <span className="text-[10.5px] sm:text-[11.5px] font-bold text-[#29344D] leading-tight truncate">
               Metas
             </span>
           </button>
@@ -1251,17 +1164,17 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       {/* ═══════════════════════════════════════════════════════════════════ */}
       {/* 6. PRÓXIMOS VENCIMIENTOS (ALTURA REDUCIDA)                          */}
       {/* ═══════════════════════════════════════════════════════════════════ */}
-      <div className="bg-[#FFFFFF] rounded-2xl sm:rounded-3xl px-3 py-2 sm:px-4 sm:py-2.5 border border-[#E9E4F2] shadow-xs transition-all">
-        <div className="flex items-center justify-between gap-2 mb-1.5">
+      <div className="bg-[#FFFFFF] rounded-2xl sm:rounded-3xl px-3.5 py-2.5 sm:px-4.5 sm:py-3 border border-[#E9E4F2] shadow-xs transition-all">
+        <div className="flex items-center justify-between gap-2 mb-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <div className="w-5.5 h-5.5 rounded-md bg-[#F7F3FC] text-[#6A35E1] flex items-center justify-center text-xs shrink-0">
               📅
             </div>
-            <h3 className="text-xs sm:text-[13px] font-black text-[#29344D] tracking-tight truncate">
+            <h3 className="text-[12.5px] sm:text-[13.5px] font-black text-[#29344D] tracking-tight truncate">
               Próximos vencimientos
             </h3>
             {upcomingBills.length > 0 && (
-              <span className="px-2 py-0.5 rounded-md bg-[#F7F3FC] border border-[#E9E4F2] text-[10px] font-black text-[#6A35E1] tabular-nums shrink-0">
+              <span className="px-2 py-0.5 rounded-md bg-[#F7F3FC] border border-[#E9E4F2] text-[10.5px] font-black text-[#6A35E1] tabular-nums shrink-0">
                 {isBalanceHidden ? '$ •••••' : `$ ${totalUpcomingBillsAmount.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`}
               </span>
             )}
@@ -1270,7 +1183,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             <button
               type="button"
               onClick={() => onNavigateTab('card_alerts')}
-              className="text-[11px] font-semibold text-[#F95420] hover:text-[#D84315] hover:underline cursor-pointer flex items-center gap-0.5 shrink-0"
+              className="text-[11.5px] font-semibold text-[#F95420] hover:text-[#D84315] hover:underline cursor-pointer flex items-center gap-0.5 shrink-0"
             >
               <span>Ver todos</span>
               <span>→</span>
@@ -1280,12 +1193,12 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
         {upcomingBills.length === 0 ? (
           <div className="py-3 text-center">
-            <p className="text-xs text-[#7C8498] font-medium">No tenés vencimientos pendientes</p>
+            <p className="text-[12.5px] text-[#7C8498] font-medium">No tenés vencimientos pendientes</p>
             {onNavigateTab && (
               <button
                 type="button"
                 onClick={() => onNavigateTab('card_alerts')}
-                className="mt-1 text-[11px] font-semibold text-[#6A35E1] hover:underline cursor-pointer"
+                className="mt-1 text-[11.5px] font-semibold text-[#6A35E1] hover:underline cursor-pointer"
               >
                 + Agregar vencimiento
               </button>
@@ -1297,7 +1210,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               <div
                 key={bill.id}
                 onClick={() => onNavigateTab ? onNavigateTab('card_alerts') : {}}
-                className="py-1 sm:py-1.5 flex items-center justify-between gap-2.5 hover:bg-[#F7F3FC]/50 rounded-xl px-1 transition-colors cursor-pointer"
+                className="py-1.5 sm:py-2 flex items-center justify-between gap-2.5 hover:bg-[#F7F3FC]/50 rounded-xl px-1 transition-colors cursor-pointer"
               >
                 {/* Left: Icon, Title & Category */}
                 <div className="flex items-center gap-2 min-w-0">
@@ -1305,10 +1218,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                     {bill.icon}
                   </div>
                   <div className="min-w-0">
-                    <p className="text-xs sm:text-[13px] font-bold text-[#29344D] truncate">
+                    <p className="text-[12.5px] sm:text-[13.5px] font-bold text-[#29344D] truncate">
                       {bill.title}
                     </p>
-                    <p className="text-[9px] sm:text-[10px] text-[#7C8498] font-medium truncate">
+                    <p className="text-[10px] sm:text-[10.5px] text-[#7C8498] font-medium truncate">
                       {bill.cat}
                     </p>
                   </div>
@@ -1316,10 +1229,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
                 {/* Right: Amount & Date Pill */}
                 <div className="flex items-center gap-2 flex-shrink-0">
-                  <span className="text-xs sm:text-[13px] font-black text-[#29344D] tabular-nums">
+                  <span className="text-[12.5px] sm:text-[13.5px] font-black text-[#29344D] tabular-nums">
                     {isBalanceHidden ? "$ •••••" : `$ ${bill.amount.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`}
                   </span>
-                  <span className="px-1.5 py-0.2 rounded-md bg-[#F7F3FC] text-[#6A35E1] border border-[#E9E4F2] text-[9px] sm:text-[10px] font-bold tracking-tight">
+                  <span className="px-1.5 py-0.5 rounded-md bg-[#F7F3FC] text-[#6A35E1] border border-[#E9E4F2] text-[10px] sm:text-[10.5px] font-bold tracking-tight">
                     {bill.duePill}
                   </span>
                 </div>
@@ -1332,16 +1245,16 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       {/* ═══════════════════════════════════════════════════════════════════ */}
       {/* 7. HERRAMIENTAS PRO (ALTURA REDUCIDA)                               */}
       {/* ═══════════════════════════════════════════════════════════════════ */}
-      <div className="bg-[#FFFFFF] rounded-2xl sm:rounded-3xl px-3 py-2 sm:px-4 sm:py-2.5 border border-[#E9E4F2] shadow-xs transition-all">
-        <div className="flex items-center justify-between mb-1.5">
-          <h3 className="text-xs sm:text-[13px] font-black text-[#29344D] tracking-tight flex items-center gap-1.5">
+      <div className="bg-[#FFFFFF] rounded-2xl sm:rounded-3xl px-3.5 py-2.5 sm:px-4.5 sm:py-3 border border-[#E9E4F2] shadow-xs transition-all">
+        <div className="flex items-center justify-between mb-2">
+          <h3 className="text-[12.5px] sm:text-[13.5px] font-black text-[#29344D] tracking-tight flex items-center gap-1.5">
             <span>Herramientas</span>
             <span className="text-[#6A35E1]">PRO</span>
           </h3>
           <button
             type="button"
             onClick={() => onNavigateTab ? onNavigateTab('subscriptions') : setIsScoreModalOpen(true)}
-            className="text-[11px] font-semibold text-[#6A35E1] hover:underline cursor-pointer flex items-center gap-0.5"
+            className="text-[11.5px] font-semibold text-[#6A35E1] hover:underline cursor-pointer flex items-center gap-0.5"
           >
             <span>Ver más</span>
             <span>→</span>
@@ -1352,7 +1265,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           {/* Card 1: Score Financiero (Lila muy pálido #F7F3FC) */}
           <div
             onClick={() => setIsScoreModalOpen(true)}
-            className="bg-[#F7F3FC] hover:bg-[#EFE8FA] border border-[#E9E4F2] rounded-xl sm:rounded-2xl p-2 sm:p-2.5 transition-all cursor-pointer group flex items-center justify-between gap-2.5"
+            className="bg-[#F7F3FC] hover:bg-[#EFE8FA] border border-[#E9E4F2] rounded-xl sm:rounded-2xl p-2.5 sm:p-3 transition-all cursor-pointer group flex items-center justify-between gap-2.5"
           >
             <div className="flex items-center gap-2.5 min-w-0">
               {/* Ring icon */}
@@ -1371,23 +1284,23 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                     strokeDashoffset={2 * Math.PI * 15 * (1 - (dailyScore?.total ?? 82) / 100)}
                   />
                 </svg>
-                <div className="absolute inset-0 flex items-center justify-center text-[10px] font-black text-[#6A35E1]">
+                <div className="absolute inset-0 flex items-center justify-center text-[10.5px] font-black text-[#6A35E1]">
                   {dailyScore?.total ?? 82}
                 </div>
               </div>
 
               <div className="min-w-0">
-                <h4 className="text-xs sm:text-[13px] font-black text-[#29344D] truncate">
+                <h4 className="text-[12.5px] sm:text-[13.5px] font-black text-[#29344D] truncate">
                   Score financiero
                 </h4>
-                <p className="text-[9px] sm:text-[10px] text-[#7C8498] leading-tight line-clamp-1 mt-0.5">
+                <p className="text-[10px] sm:text-[10.5px] text-[#7C8498] leading-snug line-clamp-1 mt-0.5">
                   Conocé tu salud financiera y recomendaciones.
                 </p>
               </div>
             </div>
 
             <div className="flex items-center gap-1 flex-shrink-0">
-              <span className="px-1.5 py-0.2 rounded-full bg-[#6A35E1] text-white text-[8px] font-black tracking-wider uppercase shadow-2xs">
+              <span className="px-1.5 py-0.5 rounded-full bg-[#6A35E1] text-white text-[8.5px] font-black tracking-wider uppercase shadow-2xs">
                 PRO
               </span>
               <ChevronRight className="w-2.5 h-2.5 text-[#6A35E1] group-hover:translate-x-0.5 transition-transform" />
@@ -1397,7 +1310,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           {/* Card 2: Flujo de caja (Crema muy suave #FFF8E8) */}
           <div
             onClick={() => setIsCashFlowModalOpen(true)}
-            className="bg-[#FFF8E8] hover:bg-[#FFF2D4] border border-[#FBEEC9] rounded-xl sm:rounded-2xl p-2 sm:p-2.5 transition-all cursor-pointer group flex items-center justify-between gap-2.5"
+            className="bg-[#FFF8E8] hover:bg-[#FFF2D4] border border-[#FBEEC9] rounded-xl sm:rounded-2xl p-2.5 sm:p-3 transition-all cursor-pointer group flex items-center justify-between gap-2.5"
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 sm:w-8.5 sm:h-8.5 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center flex-shrink-0 text-sm shadow-2xs">
@@ -1405,17 +1318,17 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               </div>
 
               <div className="min-w-0">
-                <h4 className="text-xs sm:text-[13px] font-black text-[#29344D] truncate">
+                <h4 className="text-[12.5px] sm:text-[13.5px] font-black text-[#29344D] truncate">
                   Flujo de caja
                 </h4>
-                <p className="text-[9px] sm:text-[10px] text-[#7C8498] leading-tight line-clamp-1 mt-0.5">
+                <p className="text-[10px] sm:text-[10.5px] text-[#7C8498] leading-snug line-clamp-1 mt-0.5">
                   Proyectá tus ingresos y gastos a futuro.
                 </p>
               </div>
             </div>
 
             <div className="flex items-center gap-1 flex-shrink-0">
-              <span className="px-1.5 py-0.2 rounded-full bg-[#6A35E1] text-white text-[8px] font-black tracking-wider uppercase shadow-2xs">
+              <span className="px-1.5 py-0.5 rounded-full bg-[#6A35E1] text-white text-[8.5px] font-black tracking-wider uppercase shadow-2xs">
                 PRO
               </span>
               <ChevronRight className="w-2.5 h-2.5 text-[#6A35E1] group-hover:translate-x-0.5 transition-transform" />
@@ -1429,7 +1342,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       {/* ═══════════════════════════════════════════════════════════════════ */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-3.5">
         {/* Left Card: Distribución de gastos (Blanco #FFFFFF con Borde #E9E4F2) */}
-        <div className="bg-[#FFFFFF] rounded-2xl sm:rounded-3xl p-3 sm:p-4 border border-[#E9E4F2] shadow-xs transition-all flex flex-col justify-between">
+        <div className="bg-[#FFFFFF] rounded-2xl sm:rounded-3xl p-3.5 sm:p-4.5 border border-[#E9E4F2] shadow-xs transition-all flex flex-col justify-between">
           <div className="flex items-center justify-between mb-2">
             <h3 className="text-xs sm:text-[13px] font-bold text-[#29344D] flex items-center gap-1.5">
               <span>📊</span>
@@ -1495,9 +1408,9 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         </div>
 
         {/* Right Card: Últimos movimientos (Blanco #FFFFFF con Borde #E9E4F2) */}
-        <div className="bg-[#FFFFFF] rounded-2xl sm:rounded-3xl p-3 sm:p-4 border border-[#E9E4F2] shadow-xs transition-all flex flex-col justify-between">
+        <div className="bg-[#FFFFFF] rounded-2xl sm:rounded-3xl p-3.5 sm:p-4.5 border border-[#E9E4F2] shadow-xs transition-all flex flex-col justify-between">
           <div className="flex items-center justify-between mb-2">
-            <h3 className="text-xs sm:text-[13px] font-bold text-[#29344D] flex items-center gap-1.5">
+            <h3 className="text-[12.5px] sm:text-[13.5px] font-bold text-[#29344D] flex items-center gap-1.5">
               <span>🕒</span>
               <span>Últimos movimientos</span>
             </h3>
@@ -1505,7 +1418,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigateTab('transactions')}
-                className="text-[11px] font-semibold text-[#F95420] hover:text-[#D84315] hover:underline cursor-pointer flex items-center gap-0.5"
+                className="text-[11.5px] font-semibold text-[#F95420] hover:text-[#D84315] hover:underline cursor-pointer flex items-center gap-0.5"
               >
                 <span>Ver todos</span>
                 <span>→</span>
@@ -1515,12 +1428,12 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
           {recentMovements.length === 0 ? (
             <div className="py-4 text-center">
-              <p className="text-xs text-[#7C8498] font-medium">No hay movimientos registrados</p>
+              <p className="text-[12.5px] text-[#7C8498] font-medium">No hay movimientos registrados</p>
               {onNavigateTab && (
                 <button
                   type="button"
                   onClick={() => onNavigateTab('transactions')}
-                  className="mt-1 text-[11px] font-semibold text-[#F95420] hover:underline cursor-pointer"
+                  className="mt-1 text-[11.5px] font-semibold text-[#F95420] hover:underline cursor-pointer"
                 >
                   + Cargar primer gasto
                 </button>
@@ -1543,13 +1456,13 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                       {tx.emoji}
                     </div>
                     <div className="min-w-0">
-                      <p className="text-xs font-bold text-[#29344D] truncate">{tx.title}</p>
-                      <p className="text-[9px] text-[#7C8498] font-medium truncate">{tx.subtitle}</p>
+                      <p className="text-[12.5px] font-bold text-[#29344D] truncate">{tx.title}</p>
+                      <p className="text-[10px] text-[#7C8498] font-medium truncate">{tx.subtitle}</p>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-1 flex-shrink-0">
-                    <span className={`text-xs font-black tabular-nums ${
+                    <span className={`text-[12.5px] font-black tabular-nums ${
                       tx.isIncome ? 'text-emerald-600' : 'text-[#F95420]'
                     }`}>
                       {tx.isIncome ? '+' : '-'} ${tx.amount.toLocaleString('es-AR', { maximumFractionDigits: 2 })}

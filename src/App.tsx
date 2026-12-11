@@ -4722,6 +4722,12 @@ export default function App() {
         }}
         onOpenVoiceExpense={() => setIsAiModalOpen(true)}
         onOpenImageExpense={() => setIsImageModalOpen(true)}
+        onOpenManualExpense={() => {
+          setEditingTransaction(null);
+          setInitialIsCuotas(false);
+          setTxModalInitialType('gasto');
+          setIsTxModalOpen(true);
+        }}
         onToggleSidebar={() => setIsSidebarOpenMobile(prev => !prev)}
         hasDebt={debtInfo.debtAmount > 0}
         urgentVencimientosCount={urgentCount}

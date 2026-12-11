@@ -88,7 +88,7 @@ export async function compressImageForAnalysis(file: File): Promise<CompressedRe
   const rawDataUrl = await readFileAsDataUrl(file);
   try {
     const [analysisDataUrl, thumbnailDataUrl] = await Promise.all([
-      resizeDataUrl(rawDataUrl, 1400, 0.88),
+      resizeDataUrl(rawDataUrl, 1150, 0.85),
       resizeDataUrl(rawDataUrl, 720, 0.72),
     ]);
     return {
@@ -129,10 +129,20 @@ export async function analyzeReceiptImage(params: {
     }),
   });
 
-  const json = await response.json().catch(() => null);
+  const rawBody = await response.text().catch(() => '');
+  let json: any = null;
+  try {
+    json = rawBody ? JSON.parse(rawBody) : null;
+  } catch {
+    json = null;
+  }
+
   if (!response.ok || !json?.success || !json?.data) {
     throw new Error(
-      json?.error || 'No pudimos leer los datos de la imagen. Probá con una captura más nítida.'
+      json?.error ||
+        (response.status === 413
+          ? 'La imagen es demasiado pesada para enviarla. Probá con una captura más liviana.'
+          : `No pudimos leer los datos de la imagen (HTTP ${response.status || 'red'}). Probá con una captura más nítida.`)
     );
   }
 

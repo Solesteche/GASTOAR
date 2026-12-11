@@ -21,7 +21,8 @@ import {
   Coins,
   Compass,
   Wallet,
-  Camera
+  Camera,
+  PenLine
 } from 'lucide-react';
 
 interface MobileBottomNavProps {
@@ -29,6 +30,7 @@ interface MobileBottomNavProps {
   onSelectTab: (tab: any) => void;
   onOpenVoiceExpense: () => void;
   onOpenImageExpense?: () => void;
+  onOpenManualExpense?: () => void;
   onToggleSidebar?: () => void;
   hasDebt: boolean;
   urgentVencimientosCount?: number;
@@ -40,12 +42,14 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   onSelectTab,
   onOpenVoiceExpense,
   onOpenImageExpense,
+  onOpenManualExpense,
   onToggleSidebar,
   hasDebt,
   urgentVencimientosCount = 0,
   onRestartTour,
 }) => {
   const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const [isQuickRegisterOpen, setIsQuickRegisterOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -252,13 +256,110 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         </div>
       )}
 
+      {/* Quick Register Mode Chooser (triggered by center mic button) */}
+      {isQuickRegisterOpen && (
+        <div
+          onClick={() => setIsQuickRegisterOpen(false)}
+          className="md:hidden fixed inset-0 z-30 bg-slate-950/45 backdrop-blur-[2px] flex items-end justify-center pb-20 px-4 animate-in fade-in duration-150"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white rounded-3xl p-3.5 shadow-2xl border border-purple-100 space-y-2 animate-in slide-in-from-bottom-4 duration-200"
+          >
+            <div className="flex items-center justify-between px-1.5 pb-1 border-b border-slate-100">
+              <span className="text-[11px] font-black uppercase tracking-wider text-[#2E0854]">
+                Elegí cómo registrar
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsQuickRegisterOpen(false)}
+                aria-label="Cerrar opciones de registro"
+                className="p-1 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {onOpenImageExpense && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsQuickRegisterOpen(false);
+                  onOpenImageExpense();
+                }}
+                className="w-full min-h-[52px] px-3 py-2.5 rounded-2xl bg-purple-50/80 hover:bg-purple-100 border border-purple-200/90 flex items-center gap-3 text-left transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <div className="w-10 h-10 rounded-xl bg-[#6936F5] text-white flex items-center justify-center shrink-0 shadow-xs">
+                  <Camera className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-extrabold text-[#2E0854] leading-tight">
+                    Escanear foto / comprobante
+                  </p>
+                  <p className="text-[11px] text-purple-700/80 leading-tight mt-0.5 truncate">
+                    Sacar foto o subir captura (MP, MODO, VEP, ticket)
+                  </p>
+                </div>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsQuickRegisterOpen(false);
+                onOpenVoiceExpense();
+              }}
+              className="w-full min-h-[52px] px-3 py-2.5 rounded-2xl bg-orange-50/80 hover:bg-orange-100 border border-orange-200/90 flex items-center gap-3 text-left transition-all active:scale-[0.98] cursor-pointer"
+            >
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-[#E04412] to-[#F95420] text-white flex items-center justify-center shrink-0 shadow-xs">
+                <Mic className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-extrabold text-slate-900 leading-tight">
+                  Registrar por voz / audio
+                </p>
+                <p className="text-[11px] text-orange-800/80 leading-tight mt-0.5 truncate">
+                  Dictar gasto o subir nota de audio
+                </p>
+              </div>
+            </button>
+
+            {onOpenManualExpense && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsQuickRegisterOpen(false);
+                  onOpenManualExpense();
+                }}
+                className="w-full min-h-[48px] px-3 py-2 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 flex items-center gap-3 text-left transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <div className="w-10 h-10 rounded-xl bg-slate-800 text-white flex items-center justify-center shrink-0 shadow-xs">
+                  <PenLine className="w-4.5 h-4.5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-extrabold text-slate-900 leading-tight">
+                    Carga manual
+                  </p>
+                  <p className="text-[11px] text-slate-500 leading-tight mt-0.5 truncate">
+                    Completar gasto o ingreso paso a paso
+                  </p>
+                </div>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Main Bottom Bar (Exact match to Screenshot 1: Inicio | Gastos | (+) | Reportes | Más) */}
       <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-xl border-t border-purple-100 px-3 py-1.5 shadow-[0_-4px_20px_rgba(46,8,84,0.08)] safe-area-inset-bottom">
         <div className="flex items-center justify-around">
           
           {/* 1. Inicio */}
           <button
-            onClick={() => onSelectTab('dashboard')}
+            onClick={() => {
+              setIsQuickRegisterOpen(false);
+              onSelectTab('dashboard');
+            }}
             className={`flex flex-col items-center justify-center p-1.5 rounded-xl transition-all cursor-pointer ${
               activeTab === 'dashboard' ? 'text-[#7928CA] font-black scale-105' : 'text-slate-400 hover:text-slate-700'
             }`}
@@ -269,7 +370,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
 
           {/* 2. Movimientos */}
           <button
-            onClick={() => onSelectTab('transactions')}
+            onClick={() => {
+              setIsQuickRegisterOpen(false);
+              onSelectTab('transactions');
+            }}
             className={`flex flex-col items-center justify-center p-1.5 rounded-xl transition-all cursor-pointer ${
               activeTab === 'transactions' ? 'text-[#7928CA] font-black scale-105' : 'text-slate-400 hover:text-slate-700'
             }`}
@@ -278,19 +382,32 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             <span className="text-[10px] mt-0.5 font-bold">Movimientos</span>
           </button>
 
-          {/* 3. Center Floating Voice Expense Button */}
+          {/* 3. Center Floating Quick Register Button (opens Voice / Photo / Manual chooser) */}
           <button
-            onClick={onOpenVoiceExpense}
-            className="flex items-center justify-center -mt-5 bg-gradient-to-tr from-[#E04412] via-[#F95420] to-[#FF7A45] hover:from-[#D03808] hover:to-[#F95420] text-white w-12 h-12 rounded-full shadow-lg shadow-orange-500/35 active:scale-95 transition-transform border-2 border-white cursor-pointer"
-            title="Gasto por voz con IA"
-            aria-label="Gasto por voz con IA"
+            type="button"
+            onClick={() => setIsQuickRegisterOpen((prev) => !prev)}
+            className={`flex items-center justify-center -mt-5 text-white w-12 h-12 rounded-full shadow-lg active:scale-95 transition-all border-2 border-white cursor-pointer ${
+              isQuickRegisterOpen
+                ? 'bg-slate-900 shadow-slate-900/35 rotate-90'
+                : 'bg-gradient-to-tr from-[#E04412] via-[#F95420] to-[#FF7A45] hover:from-[#D03808] hover:to-[#F95420] shadow-orange-500/35'
+            }`}
+            title="Registrar por voz, foto o manual"
+            aria-label="Opciones de registro"
+            aria-expanded={isQuickRegisterOpen}
           >
-            <Mic className="w-5 h-5 stroke-[2.5]" />
+            {isQuickRegisterOpen ? (
+              <X className="w-5 h-5 stroke-[2.5]" />
+            ) : (
+              <Mic className="w-5 h-5 stroke-[2.5]" />
+            )}
           </button>
 
           {/* 4. Vencimientos */}
           <button
-            onClick={() => onSelectTab('card_alerts')}
+            onClick={() => {
+              setIsQuickRegisterOpen(false);
+              onSelectTab('card_alerts');
+            }}
             className={`flex flex-col items-center justify-center p-1.5 rounded-2xl transition-all cursor-pointer relative ${
               activeTab === 'card_alerts' ? 'bg-[#F4EEFF] text-[#7C3AED] font-black px-3.5' : 'text-slate-400 hover:text-slate-700'
             }`}
@@ -310,6 +427,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           {/* 5. Menú (anteriormente "Más", ahora abre el menú de la app) */}
           <button
             onClick={() => {
+              setIsQuickRegisterOpen(false);
               if (onToggleSidebar) {
                 onToggleSidebar();
               } else {
