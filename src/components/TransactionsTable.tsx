@@ -39,7 +39,8 @@ import {
   Mic,
   Upload,
   FileText,
-  Paperclip
+  Paperclip,
+  Camera
 } from 'lucide-react';
 import { 
   CategoryColors, 
@@ -73,6 +74,7 @@ interface TransactionsTableProps {
   onNavigateTab?: (tab: any) => void;
   onOpenCloudSync?: () => void;
   onOpenNewTransaction?: () => void;
+  onOpenImageModal?: () => void;
 }
 
 const DEFAULT_FILTERS: FilterState = {
@@ -279,6 +281,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
   onNavigateTab,
   onOpenCloudSync,
   onOpenNewTransaction,
+  onOpenImageModal,
 }) => {
   const effectiveFiltered = filteredTransactions || transactions || [];
   const effectiveTransactions = transactions || filteredTransactions || [];
@@ -550,6 +553,18 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          {onOpenImageModal && (
+            <button
+              type="button"
+              onClick={onOpenImageModal}
+              className="px-3.5 py-2 rounded-xl text-xs font-bold border border-purple-200 bg-purple-50 hover:bg-purple-100 text-[#6F2EC5] transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
+              title="Registrar gasto escaneando foto o captura de comprobante"
+            >
+              <Camera className="w-3.5 h-3.5 text-[#6936F5]" />
+              <span>Escanear foto</span>
+            </button>
+          )}
+
           {onOpenImportModal && (
             <button
               type="button"
@@ -1090,6 +1105,16 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                               >
                                 <Mic className="w-2.5 h-2.5 text-purple-600" />
                                 <span>Voz</span>
+                              </span>
+                            )}
+
+                            {tx.inputMethod === 'image' && (
+                              <span
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                title="Registrado por lectura de imagen"
+                              >
+                                <Camera className="w-2.5 h-2.5 text-indigo-600" />
+                                <span>Imagen</span>
                               </span>
                             )}
 

@@ -20,7 +20,8 @@ import {
   Target,
   DollarSign,
   HelpCircle,
-  AlertCircle
+  AlertCircle,
+  Camera
 } from 'lucide-react';
 import { Budgets, CategoryMap, CoupleProfile, ExpenseMode, Transaction, Goal, GoalContribution, TransactionConfidence } from '../types';
 import { formatCurrency } from '../utils/formatters';
@@ -40,6 +41,7 @@ interface VoiceExpenseModalProps {
   onAddGoal?: (goalData: Omit<Goal, 'id' | 'createdAt'>) => Goal;
   onAddGoalContribution?: (goalId: string, contribution: Omit<GoalContribution, 'id'>) => void;
   onShowToast: (msg: string, type: 'success' | 'error' | 'info') => void;
+  onOpenImageModal?: () => void;
 }
 
 const COMMON_CREDIT_CARDS = [
@@ -65,6 +67,7 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
   onAddGoal,
   onAddGoalContribution,
   onShowToast,
+  onOpenImageModal,
 }) => {
   const defaultScope: 'individual' | 'pareja' = activeMode === 'pareja' ? 'pareja' : 'individual';
   const [isListening, setIsListening] = useState(false);
@@ -96,6 +99,7 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
 
   const recognitionRef = useRef<any>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
+  const userOverrodeOpRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -110,14 +114,16 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
   useEffect(() => {
     if (parsedExpense) {
       const op = parsedExpense.tipoOperacion || 'gasto';
-      setEditTipoOperacion(op);
-      setEditConcepto(parsedExpense.concepto);
+      if (!userOverrodeOpRef.current) {
+        setEditTipoOperacion(op);
+        setEditConcepto(parsedExpense.concepto);
+        setEditCategoria(parsedExpense.categoria);
+        setEditSubcategoria(parsedExpense.subcategoria);
+        setEditMetodoPago(parsedExpense.metodoPago || 'Débito');
+        setEditTipoGasto(parsedExpense.tipoGasto);
+      }
       setEditMonto(parsedExpense.monto);
-      setEditCategoria(parsedExpense.categoria);
-      setEditSubcategoria(parsedExpense.subcategoria);
-      setEditTipoGasto(parsedExpense.tipoGasto);
-      setEditMetodoPago(parsedExpense.metodoPago || 'Débito');
-      
+
       if (parsedExpense.tarjetaNombre) {
         setEditTarjetaNombre(parsedExpense.tarjetaNombre);
       } else if (!editTarjetaNombre) {
@@ -154,6 +160,79 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
 
   if (!isOpen) return null;
 
+  const GASTO_PAYMENT_METHODS = ['Débito', 'Crédito', 'Efectivo', 'Transferencia', 'Mercado Pago'];
+  const INGRESO_SUBCATEGORIES = ['Sueldo', 'Honorarios', 'Ventas', 'Rendimientos', 'Regalo', 'Otro'];
+
+  const handleSwitchOperationType = (nextOp: 'gasto' | 'ingreso' | 'meta') => {
+    userOverrodeOpRef.current = true;
+    setEditTipoOperacion(nextOp);
+
+    if (nextOp === 'gasto') {
+      const expenseCats = Object.keys(categoryMap).filter((c) => c !== 'Ingresos');
+      const fallbackCat = expenseCats[0] || 'Alimentación & Bebidas';
+      const sourceText = (parsedExpense?.transcripcion || transcript || editConcepto || '').trim();
+
+      let nextCat = editCategoria && editCategoria !== 'Ingresos' && editCategoria !== 'Ahorro' && categoryMap[editCategoria]
+        ? editCategoria
+        : fallbackCat;
+      let nextSub = categoryMap[nextCat]?.includes(editSubcategoria)
+        ? editSubcategoria
+        : (categoryMap[nextCat]?.[0] || 'General');
+      let nextConcept = editConcepto;
+
+      if (sourceText) {
+        const forcedExpensePhrase = /^audio:\s*/i.test(sourceText) ? '' : `gasto ${sourceText}`;
+        if (forcedExpensePhrase) {
+          const reParsed = parseVoiceExpenseLocally(
+            forcedExpensePhrase,
+            categoryMap,
+            profile.currentUser,
+            getLearnedPreferences(),
+            goals.map((g) => ({ id: g.id, nombre: g.nombre }))
+          );
+          if (reParsed.categoria && reParsed.categoria !== 'Ingresos' && categoryMap[reParsed.categoria]) {
+            nextCat = reParsed.categoria;
+            nextSub = categoryMap[nextCat]?.includes(reParsed.subcategoria)
+              ? reParsed.subcategoria
+              : (categoryMap[nextCat]?.[0] || 'General');
+          }
+          const isGenericIncomeConcept = /^(ingreso|ingreso registrado|sueldo|sueldo \/ salario|otro ingreso|honorarios|venta|ventas)$/i.test(
+            (editConcepto || '').trim()
+          );
+          if (isGenericIncomeConcept) {
+            nextConcept = reParsed.concepto && reParsed.concepto !== 'Gasto por voz' ? reParsed.concepto : 'Gasto por voz';
+          }
+        }
+      }
+
+      if (/^(ingreso|ingreso registrado|sueldo \/ salario|otro ingreso)$/i.test((nextConcept || '').trim())) {
+        nextConcept = 'Gasto por voz';
+      }
+
+      setEditCategoria(nextCat);
+      setEditSubcategoria(nextSub);
+      setEditConcepto(nextConcept);
+      if (!GASTO_PAYMENT_METHODS.includes(editMetodoPago)) {
+        setEditMetodoPago('Débito');
+      }
+      return;
+    }
+
+    if (nextOp === 'ingreso') {
+      setEditCategoria('Ingresos');
+      if (!INGRESO_SUBCATEGORIES.includes(editSubcategoria)) {
+        setEditSubcategoria('Sueldo');
+      }
+      return;
+    }
+
+    setEditCategoria('Ahorro');
+    setEditSubcategoria('Metas & Fondos');
+    if (!selectedGoalId && goals.length > 0) {
+      setSelectedGoalId(goals[0].id);
+    }
+  };
+
   // Process text using local parser with fallback/enhancement from server Gemini
   const processSpokenExpense = async (text: string, audioBase64?: string, mimeType?: string) => {
     if (!text.trim() && !audioBase64) {
@@ -161,6 +240,7 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
       return;
     }
 
+    userOverrodeOpRef.current = false;
     setIsProcessing(true);
     setTranscript(text);
 
@@ -570,15 +650,26 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
     }
 
     // Case 3: Registro de Gasto
+    // Guarantee a valid expense category & subcategory (never save 'Ingresos' on a gasto)
+    const expenseCats = Object.keys(categoryMap).filter((c) => c !== 'Ingresos');
+    const safeCategoria =
+      editCategoria && editCategoria !== 'Ingresos' && categoryMap[editCategoria]
+        ? editCategoria
+        : (expenseCats[0] || 'Alimentación & Bebidas');
+    const safeSubcategoria = categoryMap[safeCategoria]?.includes(editSubcategoria)
+      ? editSubcategoria
+      : (categoryMap[safeCategoria]?.[0] || 'General');
+    const safeMetodoPago = GASTO_PAYMENT_METHODS.includes(editMetodoPago) ? editMetodoPago : 'Débito';
+
     // Automatically record and reinforce user's learned preference for this merchant & category
     const cleanConcepto = editConcepto.trim();
     let learnedRuleId = parsedExpense?.learnedRule?.id;
     if (cleanConcepto && cleanConcepto !== 'Gasto por voz') {
       const updatedPrefs = recordLearnedPreference(
         cleanConcepto,
-        editCategoria,
-        editSubcategoria || 'General',
-        editMetodoPago as any,
+        safeCategoria,
+        safeSubcategoria,
+        safeMetodoPago as any,
         'auto_learned'
       );
       const matchedRule = updatedPrefs.find(p => p.merchantName.toLowerCase() === cleanConcepto.toLowerCase());
@@ -589,18 +680,18 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
 
     onAddTransaction({
       concepto: cleanConcepto || 'Gasto por Voz',
-      descripcion: (editSubcategoria && editSubcategoria !== 'General' ? editSubcategoria : editCategoria) || 'Registro rápido por voz',
+      descripcion: (safeSubcategoria && safeSubcategoria !== 'General' ? safeSubcategoria : safeCategoria) || 'Registro rápido por voz',
       monto: editMonto,
       moneda: profile.currency || 'ARS',
-      categoria: editCategoria || 'Alimentación & Bebidas',
-      subcategoria: editSubcategoria || 'General',
+      categoria: safeCategoria,
+      subcategoria: safeSubcategoria,
       fecha: todayStr,
       tipo: isPareja ? 'pareja' : 'individual',
       tipoTransaccion: 'gasto',
       pagadoPor: profile.currentUser,
       splitType: isPareja ? '50_50' : undefined,
-      metodoPago: editMetodoPago as any,
-      tarjetaNombre: editMetodoPago === 'Crédito' ? editTarjetaNombre : undefined,
+      metodoPago: safeMetodoPago as any,
+      tarjetaNombre: safeMetodoPago === 'Crédito' ? editTarjetaNombre : undefined,
       inputMethod: 'audio',
       audioTranscription: (transcript || parsedExpense?.transcripcion || 'Gasto registrado por voz').trim(),
       confidence: {
@@ -613,13 +704,14 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
       learnedMerchantId: learnedRuleId,
     });
 
-    const cardInfo = editMetodoPago === 'Crédito' && editTarjetaNombre ? ` con ${editTarjetaNombre}` : '';
+    const cardInfo = safeMetodoPago === 'Crédito' && editTarjetaNombre ? ` con ${editTarjetaNombre}` : '';
     onShowToast(`¡Gasto de $${editMonto.toLocaleString('es-AR')} guardado${cardInfo}!`, 'success');
     handleReset();
     onClose();
   };
 
   const handleReset = () => {
+    userOverrodeOpRef.current = false;
     setParsedExpense(null);
     setTranscript('');
     setAudioFileName(null);
@@ -747,22 +839,22 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
                   </span>
                 </div>
 
-                {/* Switcher: Gasto | Ingreso | Meta */}
+                {/* Switcher: Gasto / Egreso | Ingreso | Meta */}
                 <div className="flex items-center gap-1 bg-white/80 p-0.5 rounded-xl border border-purple-200 text-[11px] font-bold">
                   <button
                     type="button"
-                    onClick={() => setEditTipoOperacion('gasto')}
+                    onClick={() => handleSwitchOperationType('gasto')}
                     className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
                       editTipoOperacion === 'gasto'
                         ? 'bg-purple-600 text-white shadow-2xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    🛒 Gasto
+                    🛒 Gasto / Egreso
                   </button>
                   <button
                     type="button"
-                    onClick={() => setEditTipoOperacion('ingreso')}
+                    onClick={() => handleSwitchOperationType('ingreso')}
                     className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
                       editTipoOperacion === 'ingreso'
                         ? 'bg-emerald-600 text-white shadow-2xs'
@@ -773,7 +865,7 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setEditTipoOperacion('meta')}
+                    onClick={() => handleSwitchOperationType('meta')}
                     className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
                       editTipoOperacion === 'meta'
                         ? 'bg-[#EA580C] text-white shadow-2xs'
@@ -1026,14 +1118,23 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
               ) : editTipoOperacion === 'ingreso' ? (
                 /* Ingreso Form */
                 <div className="space-y-3">
-                  <div className="p-3 bg-emerald-50/80 border border-emerald-200 rounded-xl text-xs text-emerald-900 flex items-start gap-2">
-                    <DollarSign className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                    <div>
-                      <p className="font-bold">Registro de Ingreso de Dinero</p>
-                      <p className="text-[11px] text-emerald-800">
-                        Sumará saldo positivo a tus ingresos del mes.
-                      </p>
+                  <div className="p-3 bg-emerald-50/80 border border-emerald-200 rounded-xl text-xs text-emerald-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-start gap-2">
+                      <DollarSign className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-bold">Registro de Ingreso de Dinero</p>
+                        <p className="text-[11px] text-emerald-800">
+                          Sumará saldo positivo a tus ingresos del mes.
+                        </p>
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchOperationType('gasto')}
+                      className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold transition-colors shrink-0 cursor-pointer self-start sm:self-center"
+                    >
+                      ¿Fue un egreso? Cambiar a Gasto
+                    </button>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1164,7 +1265,7 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
                         Categoría
                       </label>
                       <select
-                        value={editCategoria}
+                        value={editCategoria && editCategoria !== 'Ingresos' && categoryMap[editCategoria] ? editCategoria : (Object.keys(categoryMap).find(c => c !== 'Ingresos') || '')}
                         onChange={(e) => {
                           const newCat = e.target.value;
                           setEditCategoria(newCat);
@@ -1174,11 +1275,13 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
                         }}
                         className="w-full text-xs font-bold text-purple-900 bg-transparent focus:outline-none"
                       >
-                        {Object.keys(categoryMap).map((cat) => (
-                          <option key={cat} value={cat}>
-                            {cat}
-                          </option>
-                        ))}
+                        {Object.keys(categoryMap)
+                          .filter((cat) => cat !== 'Ingresos')
+                          .map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
                       </select>
                     </div>
 
@@ -1187,17 +1290,27 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
                       <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-0.5">
                         Subcategoría
                       </label>
-                      <select
-                        value={editSubcategoria}
-                        onChange={(e) => setEditSubcategoria(e.target.value)}
-                        className="w-full text-xs font-medium text-slate-700 bg-transparent focus:outline-none"
-                      >
-                        {(categoryMap[editCategoria] || []).map((sub) => (
-                          <option key={sub} value={sub}>
-                            {sub}
-                          </option>
-                        ))}
-                      </select>
+                      {(() => {
+                        const safeCat =
+                          editCategoria && editCategoria !== 'Ingresos' && categoryMap[editCategoria]
+                            ? editCategoria
+                            : (Object.keys(categoryMap).find(c => c !== 'Ingresos') || '');
+                        const subs = categoryMap[safeCat] || [];
+                        const safeSub = subs.includes(editSubcategoria) ? editSubcategoria : (subs[0] || '');
+                        return (
+                          <select
+                            value={safeSub}
+                            onChange={(e) => setEditSubcategoria(e.target.value)}
+                            className="w-full text-xs font-medium text-slate-700 bg-transparent focus:outline-none"
+                          >
+                            {subs.map((sub) => (
+                              <option key={sub} value={sub}>
+                                {sub}
+                              </option>
+                            ))}
+                          </select>
+                        );
+                      })()}
                     </div>
                   </div>
 
@@ -1413,16 +1526,29 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
             </div>
           )}
 
-          {/* Option: Upload audio note from WhatsApp or files */}
-          <div className="pt-2 border-t border-slate-200 text-center">
+          {/* Option: Upload audio note or scan image */}
+          <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
               onClick={() => audioInputRef.current?.click()}
               className="inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-purple-700 hover:text-purple-950 bg-purple-50 hover:bg-purple-100 border border-purple-200 transition-colors cursor-pointer"
             >
               <FileAudio className="w-4 h-4 text-purple-600" />
-              <span>Subir nota de audio o archivo de WhatsApp (.mp3, .ogg, .m4a)</span>
+              <span>Subir nota de audio (.mp3, .ogg, .m4a)</span>
             </button>
+            {onOpenImageModal && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenImageModal();
+                }}
+                className="inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-indigo-700 hover:text-indigo-950 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors cursor-pointer"
+              >
+                <Camera className="w-4 h-4 text-indigo-600" />
+                <span>Escanear comprobante / foto</span>
+              </button>
+            )}
           </div>
 
         </div>

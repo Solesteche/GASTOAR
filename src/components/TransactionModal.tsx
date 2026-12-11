@@ -22,9 +22,12 @@ import {
   Trash2,
   Paperclip,
   Wallet,
+  Camera,
+  Loader2,
 } from 'lucide-react';
 import { CategoryMap, CoupleProfile, ExpenseMode, PaymentMethod, SplitType, Transaction, WalletAccount } from '../types';
 import { BankCardSelect } from './BankCardSelect';
+import { analyzeReceiptImage, compressImageForAnalysis } from '../utils/receiptImageParser';
 
 interface TransactionModalProps {
   isOpen: boolean;
@@ -113,6 +116,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [walletId, setWalletId]                 = useState<string>('');
   const [comprobanteUrl, setComprobanteUrl]     = useState<string>('');
   const [confirmingDelete, setConfirmingDelete] = useState<boolean>(false);
+  const [isScanningImage, setIsScanningImage]   = useState<boolean>(false);
+  const [imageScanError, setImageScanError]     = useState<string>('');
+  const [imageScanNotice, setImageScanNotice]   = useState<string>('');
+  const [detectedInputMethod, setDetectedInputMethod] = useState<'audio' | 'image' | 'manual' | undefined>(undefined);
+  const [scannedHora, setScannedHora]           = useState<string | undefined>(undefined);
 
   // ─── FIX 3: estado de errores y submitting ────────────────────────────────
   const [formErrors, setFormErrors]   = useState<Record<string, string>>({});
@@ -123,15 +131,33 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     if (!isOpen) return;
     if (editingTransaction) {
       const isInc = editingTransaction.tipoTransaccion === 'ingreso';
+      const validExpenseCats = Object.keys(categoryMap).filter((c) => c !== 'Ingresos');
+      const fallbackExpenseCat = validExpenseCats[0] || 'Alimentación & Bebidas';
+      const normalizedCat = isInc
+        ? (editingTransaction.categoria || 'Ingresos')
+        : (editingTransaction.categoria && editingTransaction.categoria !== 'Ingresos' && categoryMap[editingTransaction.categoria]
+          ? editingTransaction.categoria
+          : fallbackExpenseCat);
+      const normalizedSub = isInc
+        ? (editingTransaction.subcategoria || '')
+        : (categoryMap[normalizedCat]?.includes(editingTransaction.subcategoria || '')
+          ? (editingTransaction.subcategoria || '')
+          : (categoryMap[normalizedCat]?.[0] || ''));
+      const rawPayer = editingTransaction.pagadoPor;
+      const normalizedPayer: 'user1' | 'user2' =
+        rawPayer === 'user1' || rawPayer === 'user2'
+          ? rawPayer
+          : (profile.currentUser || 'user1');
+
       setTipoTransaccion(isInc ? 'ingreso' : 'gasto');
       setTipo(editingTransaction.tipo || (isInc ? 'individual' : 'pareja'));
       setConcepto(editingTransaction.concepto || '');
       setDescripcion(editingTransaction.descripcion || '');
       setMonto(editingTransaction.monto ? editingTransaction.monto.toString() : '');
-      setCategoria(editingTransaction.categoria || (isInc ? 'Ingresos' : (Object.keys(categoryMap)[0] || 'Alimentación')));
-      setSubcategoria(editingTransaction.subcategoria || '');
+      setCategoria(normalizedCat);
+      setSubcategoria(normalizedSub);
       setFecha(editingTransaction.fecha || new Date().toISOString().split('T')[0]);
-      setPagadoPor((editingTransaction.pagadoPor as any) || profile.currentUser);
+      setPagadoPor(normalizedPayer);
       setSplitType(editingTransaction.splitType || '50_50');
       setUser1Percent(editingTransaction.user1Percent ?? 50);
       setUser2Percent(editingTransaction.user2Percent ?? 50);
@@ -156,6 +182,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       }
       setWalletId(editingTransaction.walletId || '');
       setComprobanteUrl(editingTransaction.comprobanteUrl || '');
+      setDetectedInputMethod(editingTransaction.inputMethod);
+      setScannedHora(editingTransaction.hora);
     } else {
       const mode = initialTransactionType || 'gasto';
       setTipoTransaccion(mode);
@@ -185,8 +213,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setMontoPorCuotaInput('');
       setWalletId('');
       setComprobanteUrl('');
+      setDetectedInputMethod('manual');
+      setScannedHora(undefined);
     }
     setConfirmingDelete(false);
+    setIsScanningImage(false);
+    setImageScanError('');
+    setImageScanNotice('');
     // ─── FIX 3: limpiar errores al abrir ─────────────────────────────────
     setFormErrors({});
     setIsSubmitting(false);
@@ -206,38 +239,101 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const handleReceiptFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result !== 'string') return;
-      const img = new Image();
-      img.onload = () => {
-        const maxDim = 900;
-        let w = img.width;
-        let h = img.height;
-        if (w > maxDim || h > maxDim) {
-          if (w > h) {
-            h = Math.round((h * maxDim) / w);
-            w = maxDim;
-          } else {
-            w = Math.round((w * maxDim) / h);
-            h = maxDim;
-          }
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, w, h);
-          setComprobanteUrl(canvas.toDataURL('image/jpeg', 0.72));
-        } else {
-          setComprobanteUrl(reader.result as string);
-        }
-      };
-      img.onerror = () => setComprobanteUrl(reader.result as string);
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
+    compressImageForAnalysis(file)
+      .then((compressed) => {
+        setComprobanteUrl(compressed.thumbnailDataUrl);
+      })
+      .catch(() => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') setComprobanteUrl(reader.result);
+        };
+        reader.readAsDataURL(file);
+      });
+  };
+
+  const applyScannedImageData = async (analysisDataUrl: string, mimeType: string, thumbnailDataUrl: string) => {
+    setIsScanningImage(true);
+    setImageScanError('');
+    setImageScanNotice('');
+    try {
+      const parsed = await analyzeReceiptImage({
+        imageDataUrl: analysisDataUrl,
+        mimeType,
+        categoryMap,
+      });
+
+      const isScannedIncome = parsed.tipoOperacion === 'ingreso';
+      const validExpenseCats = Object.keys(categoryMap).filter((c) => c !== 'Ingresos');
+      const fallbackCat = validExpenseCats[0] || 'Alimentación & Bebidas';
+      const nextCat = isScannedIncome
+        ? 'Ingresos'
+        : (parsed.categoria && parsed.categoria !== 'Ingresos' && categoryMap[parsed.categoria]
+            ? parsed.categoria
+            : fallbackCat);
+      const nextSub = isScannedIncome
+        ? (parsed.subcategoria || 'Varios')
+        : (categoryMap[nextCat]?.includes(parsed.subcategoria)
+            ? parsed.subcategoria
+            : (categoryMap[nextCat]?.[0] || 'General'));
+
+      const hasInstallments = !isScannedIncome && Boolean(parsed.esCuotas) && (parsed.cuotasTotal || 1) > 1;
+      const nextMethod: PaymentMethod = hasInstallments
+        ? 'Crédito'
+        : (parsed.metodoPago || (isScannedIncome ? 'Transferencia' : 'Débito'));
+
+      setTipoTransaccion(isScannedIncome ? 'ingreso' : 'gasto');
+      setConcepto(parsed.concepto || '');
+      setDescripcion(parsed.descripcion || '');
+      setMonto(parsed.monto ? String(parsed.monto) : '');
+      setCategoria(nextCat);
+      setSubcategoria(nextSub);
+      if (parsed.fecha) setFecha(parsed.fecha);
+      setScannedHora(parsed.hora || undefined);
+      setMetodoPago(nextMethod);
+      if (parsed.tarjetaNombre) setTarjetaNombre(parsed.tarjetaNombre);
+      setEsCuotas(hasInstallments);
+      if (hasInstallments) {
+        const totalQ = Math.max(2, parsed.cuotasTotal || 2);
+        setCuotasTotal(totalQ);
+        setCuotaActual(Math.max(1, parsed.cuotaActual || 1));
+        if (parsed.monto) setMontoPorCuotaInput((parsed.monto / totalQ).toFixed(2));
+      } else {
+        setCuotasTotal(1);
+        setCuotaActual(1);
+      }
+      setComprobanteUrl(thumbnailDataUrl);
+      setDetectedInputMethod('image');
+      setFormErrors({});
+      setImageScanNotice(
+        parsed.cashbackInfo
+          ? `Comprobante leído. Promo detectada (${parsed.cashbackInfo}) guardada en el detalle.`
+          : 'Comprobante leído con IA. Revisá los campos y guardá cuando quieras.'
+      );
+    } catch (err: any) {
+      setImageScanError(err?.message || 'No pudimos leer la imagen del comprobante.');
+    } finally {
+      setIsScanningImage(false);
+    }
+  };
+
+  const handleScanReceiptFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsScanningImage(true);
+    setImageScanError('');
+    try {
+      const compressed = await compressImageForAnalysis(file);
+      await applyScannedImageData(
+        compressed.analysisDataUrl,
+        compressed.analysisMimeType,
+        compressed.thumbnailDataUrl
+      );
+    } catch (err: any) {
+      setIsScanningImage(false);
+      setImageScanError(err?.message || 'No se pudo procesar la imagen seleccionada.');
+    }
   };
 
   // ── Handlers ──────────────────────────────────────────────────────────────
@@ -245,6 +341,27 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const handleCategoryChange = (newCat: string) => {
     setCategoria(newCat);
     setSubcategoria(categoryMap[newCat]?.[0] || '');
+  };
+
+  const handleSwitchToGasto = () => {
+    const validExpenseCats = Object.keys(categoryMap).filter((c) => c !== 'Ingresos');
+    const fallbackCat = validExpenseCats[0] || 'Alimentación & Bebidas';
+    const hasValidExpenseCat = Boolean(categoria && categoria !== 'Ingresos' && categoryMap[categoria]);
+    const nextCat = hasValidExpenseCat ? categoria : fallbackCat;
+    const nextSub = categoryMap[nextCat]?.includes(subcategoria)
+      ? subcategoria
+      : (categoryMap[nextCat]?.[0] || 'General');
+
+    setTipoTransaccion('gasto');
+    setCategoria(nextCat);
+    setSubcategoria(nextSub);
+    if (/^(ingreso|ingreso por voz|ingreso registrado|sueldo|sueldo \/ salario|otro ingreso)$/i.test(concepto.trim())) {
+      setConcepto('');
+    }
+    if (!['Débito', 'Crédito', 'Efectivo', 'Transferencia', 'Mercado Pago', 'Otro'].includes(metodoPago)) {
+      setMetodoPago('Débito');
+    }
+    setFormErrors({});
   };
 
   const handlePercent1Change = (val: number) => {
@@ -374,11 +491,22 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           metodoPago: metodoPago || 'Transferencia',
           walletId: walletId || undefined,
           comprobanteUrl: comprobanteUrl || undefined,
+          inputMethod: detectedInputMethod,
+          hora: scannedHora,
         });
         return;
       }
 
       // Gasto
+      const validExpenseCats = Object.keys(categoryMap).filter((c) => c !== 'Ingresos');
+      const safeCategoria =
+        categoria && categoria !== 'Ingresos' && categoryMap[categoria]
+          ? categoria
+          : (validExpenseCats[0] || 'Alimentación & Bebidas');
+      const safeSubcategoria = categoryMap[safeCategoria]?.includes(subcategoria)
+        ? subcategoria
+        : (categoryMap[safeCategoria]?.[0] || 'General');
+
       const isInstallmentActive = esCuotas && (cuotasTotal > 1 || metodoPago === 'Crédito');
       const finalMontoCuota = isInstallmentActive
         ? (parseFloat(montoPorCuotaInput) || numMonto / (cuotasTotal || 1))
@@ -390,8 +518,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         descripcion: descripcion.trim(),
         monto: numMonto,
         moneda: profile.currency || 'ARS',
-        categoria: categoria || Object.keys(categoryMap)[0] || 'Alimentación',
-        subcategoria: subcategoria || categoryMap[categoria]?.[0] || 'General',
+        categoria: safeCategoria,
+        subcategoria: safeSubcategoria,
         fecha: fecha || new Date().toISOString().split('T')[0],
         tipo,
         tipoTransaccion: 'gasto',
@@ -402,11 +530,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         metodoPago: isInstallmentActive ? 'Crédito' : metodoPago,
         walletId: isInstallmentActive ? undefined : (walletId || undefined),
         comprobanteUrl: comprobanteUrl || undefined,
+        inputMethod: detectedInputMethod,
+        hora: scannedHora,
         esCuotas: isInstallmentActive,
         cuotasTotal: isInstallmentActive ? cuotasTotal : undefined,
         cuotaActual: isInstallmentActive ? cuotaActual : undefined,
         montoCuota: finalMontoCuota,
-        tarjetaNombre: isInstallmentActive ? tarjetaNombre.trim() : undefined,
+        tarjetaNombre: (isInstallmentActive || metodoPago === 'Crédito') ? tarjetaNombre.trim() : undefined,
         primerMesCuota: isInstallmentActive ? (fechaPrimerPago ? fechaPrimerPago.substring(0, 7) : primerMesCuota) : undefined,
         fechaPrimerPago: isInstallmentActive ? fechaPrimerPago : undefined,
       });
@@ -486,19 +616,15 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         {/* Form Body */}
         <form onSubmit={handleSubmit} noValidate className="p-5 space-y-4 overflow-y-auto">
 
-          {/* Switcher Gasto / Ingreso */}
+          {/* Switcher Gasto / Egreso vs Ingreso */}
           <div className="space-y-1">
             <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">¿Qué deseas registrar? *</label>
             <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-2xl border border-slate-200/80">
               <button type="button"
-                onClick={() => {
-                  setTipoTransaccion('gasto');
-                  if (categoria === 'Ingresos') { const first = Object.keys(categoryMap)[0] || 'Alimentación'; setCategoria(first); setSubcategoria(categoryMap[first]?.[0] || ''); }
-                  setFormErrors({});
-                }}
+                onClick={handleSwitchToGasto}
                 className={`py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 ${!isIncome ? 'bg-[#0070f3] text-white shadow-md shadow-blue-500/20' : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'}`}
               >
-                <ArrowUpRight className="w-4 h-4" /><span>💸 Gasto / Compra</span>
+                <ArrowUpRight className="w-4 h-4" /><span>💸 Gasto / Egreso</span>
               </button>
               <button type="button"
                 onClick={() => {
@@ -514,9 +640,74 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             </div>
           </div>
 
+          {/* Autocompletar escaneando imagen / ticket */}
+          <div className="p-2.5 rounded-2xl bg-purple-50/80 border border-purple-200/80 space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-7 h-7 rounded-lg bg-[#6936F5] text-white flex items-center justify-center shrink-0">
+                  {isScanningImage ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[#2E0854] leading-tight">
+                    {isScanningImage ? 'Leyendo comprobante con IA...' : '¿Tenés captura o foto del ticket?'}
+                  </p>
+                  <p className="text-[11px] text-purple-700/80 leading-tight">
+                    Autocompleta monto, comercio, categoría y tarjeta
+                  </p>
+                </div>
+              </div>
+              <label className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                isScanningImage
+                  ? 'bg-purple-200 text-purple-700 pointer-events-none'
+                  : 'bg-[#6936F5] hover:bg-[#5828d8] text-white shadow-2xs'
+              }`}>
+                <Camera className="w-3.5 h-3.5" />
+                <span>{isScanningImage ? 'Analizando...' : 'Escanear imagen'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={isScanningImage}
+                  onChange={handleScanReceiptFile}
+                  className="hidden"
+                />
+              </label>
+            </div>
+            {imageScanNotice && (
+              <p className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-2.5 py-1.5">
+                {imageScanNotice}
+              </p>
+            )}
+            {imageScanError && (
+              <p className="text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1.5">
+                {imageScanError}
+              </p>
+            )}
+          </div>
+
+          {editingTransaction?.audioTranscription && (
+            <div className="px-3 py-2 rounded-xl bg-purple-50 border border-purple-200 text-xs text-purple-900">
+              <span className="font-bold">Audio original: </span>
+              <span className="italic">"{editingTransaction.audioTranscription}"</span>
+            </div>
+          )}
+
           {/* ── MODO INGRESO ──────────────────────────────────────────────── */}
           {isIncome ? (
             <div className="space-y-4 animate-in fade-in duration-200">
+              {editingTransaction && (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-amber-900 font-semibold">
+                    ¿Se registró como ingreso por error?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleSwitchToGasto}
+                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 font-bold transition-colors shrink-0 cursor-pointer"
+                  >
+                    Cambiar a Gasto / Egreso
+                  </button>
+                </div>
+              )}
 
               {/* Presets */}
               <div className="space-y-1.5">
@@ -706,6 +897,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   </div>
                 </div>
 
+                {!esCuotas && metodoPago === 'Crédito' && tipoTransaccion === 'gasto' && (
+                  <div className="pt-3 border-t border-slate-200 animate-in fade-in duration-150">
+                    <BankCardSelect value={tarjetaNombre} onChange={setTarjetaNombre} label="Tarjeta / Banco Emisor (1 pago)" showQuickChips={true} />
+                  </div>
+                )}
+
                 {esCuotas && (
                   <div className="pt-3 border-t border-slate-200 space-y-3.5 animate-in fade-in slide-in-from-top-2 duration-150">
                     <div className="flex items-center justify-between">
@@ -767,18 +964,18 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Categoría *</label>
                   <select
                     id="field-categoria"
-                    value={categoria}
+                    value={categoria && categoria !== 'Ingresos' && categoryMap[categoria] ? categoria : (Object.keys(categoryMap).find(c => c !== 'Ingresos') || '')}
                     onChange={(e) => { handleCategoryChange(e.target.value); if (formErrors.categoria) setFormErrors(p => ({ ...p, categoria: '' })); }}
                     className={`w-full px-3 py-2.5 bg-slate-50 rounded-xl text-xs font-medium focus:ring-2 focus:bg-white focus:outline-none border ${formErrors.categoria ? 'border-red-400 ring-1 ring-red-300' : 'border-slate-300 focus:ring-indigo-500'}`}
                   >
-                    {Object.keys(categoryMap).map((cat) => <option key={cat} value={cat}>{cat}</option>)}
+                    {Object.keys(categoryMap).filter((cat) => cat !== 'Ingresos').map((cat) => <option key={cat} value={cat}>{cat}</option>)}
                   </select>
                   <FieldError msg={formErrors.categoria} />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Subcategoría *</label>
                   <select value={subcategoria} onChange={(e) => setSubcategoria(e.target.value)} className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium focus:ring-2 focus:ring-indigo-500 focus:bg-white focus:outline-none">
-                    {(categoryMap[categoria] || []).map((sub) => <option key={sub} value={sub}>{sub}</option>)}
+                    {(categoryMap[categoria] || categoryMap[Object.keys(categoryMap).find(c => c !== 'Ingresos') || ''] || []).map((sub) => <option key={sub} value={sub}>{sub}</option>)}
                   </select>
                 </div>
               </div>
@@ -894,13 +1091,23 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       Ticket adjuntado
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setComprobanteUrl('')}
-                    className="text-xs font-bold text-rose-600 hover:underline shrink-0"
-                  >
-                    Quitar
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isScanningImage}
+                      onClick={() => applyScannedImageData(comprobanteUrl, 'image/jpeg', comprobanteUrl)}
+                      className="text-[11px] font-bold text-[#6936F5] hover:underline disabled:opacity-50 cursor-pointer"
+                    >
+                      {isScanningImage ? 'Leyendo...' : 'Autocompletar'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setComprobanteUrl('')}
+                      className="text-xs font-bold text-rose-600 hover:underline cursor-pointer"
+                    >
+                      Quitar
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <label className="w-full px-3 py-2 bg-slate-50 hover:bg-slate-100 border border-dashed border-slate-300 rounded-xl text-xs font-medium text-slate-600 flex items-center justify-center gap-1.5 cursor-pointer transition-colors">

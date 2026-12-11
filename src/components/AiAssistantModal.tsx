@@ -15,6 +15,7 @@ interface AiAssistantModalProps {
   onAddGoal?: (goalData: Omit<Goal, 'id' | 'createdAt'>) => Goal;
   onAddGoalContribution?: (goalId: string, contribution: Omit<GoalContribution, 'id'>) => void;
   onShowToast: (msg: string, type: 'success' | 'error' | 'info') => void;
+  onOpenImageModal?: () => void;
 }
 
 /**

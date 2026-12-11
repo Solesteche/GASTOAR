@@ -608,31 +608,15 @@ export function parseVoiceExpenseLocally(
         metaNombre = 'Mendoza';
       }
     }
-  } else if (
-    lower.includes('ingresé') ||
-    lower.includes('ingrese') ||
-    lower.includes('ingreso de') ||
-    lower.includes('ingreso') ||
-    lower.includes('ingresos') ||
-    lower.includes('agregué un ingreso') ||
-    lower.includes('agregar ingreso') ||
-    lower.includes('cobré') ||
-    lower.includes('cobre') ||
-    lower.includes('cobro de') ||
-    lower.includes('cobro') ||
-    lower.includes('mi sueldo') ||
-    lower.includes('sueldo de') ||
-    lower.includes('sueldo') ||
-    lower.includes('salario') ||
-    lower.includes('honorarios') ||
-    lower.includes('aguinaldo') ||
-    lower.includes('bono') ||
-    lower.includes('me pagaron') ||
-    lower.includes('pago recibido') ||
-    lower.includes('plata que cobré') ||
-    lower.includes('entrada de dinero')
-  ) {
-    tipoOperacion = 'ingreso';
+  } else {
+    const hasExplicitExpenseVerb = /\b(gast[eé]|gasto|gastamos|pagu[eé]|pagamos|compr[eé]|compramos|me\s+cobr[oó]|me\s+cobraron|nos\s+cobr[oó]|nos\s+cobraron|cobraron|me\s+sali[oó]|sali[oó]|cost[oó]|abon[eé]|abono|egreso|egresos|nuevo\s+gasto)\b/i.test(lower);
+    const hasExplicitIncomeCue =
+      !hasExplicitExpenseVerb &&
+      /\b(cobr[eé]|cobramos|me\s+pagaron|nos\s+pagaron|me\s+depositaron|nos\s+depositaron|me\s+transfirieron|nos\s+transfirieron|pago\s+recibido|plata\s+que\s+cobr[eé]|sueldo|salario|honorarios|aguinaldo|bono\s+de|un\s+bono|entrada\s+de\s+dinero|nuevo\s+ingreso|registrar\s+ingreso|agregu[eé]\s+un\s+ingreso|agregar\s+ingreso|ingreso\s+de)\b/i.test(lower);
+
+    if (hasExplicitIncomeCue) {
+      tipoOperacion = 'ingreso';
+    }
   }
 
   // 3. Detect Payment Method & Cuotas

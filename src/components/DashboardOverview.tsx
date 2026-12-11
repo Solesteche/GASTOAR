@@ -21,6 +21,8 @@ import {
   FileUp,
   X,
   User,
+  Camera,
+  Mic,
 } from 'lucide-react';
 import {
   PieChart,
@@ -81,6 +83,7 @@ interface DashboardOverviewProps {
   onUpgradeToPro?: () => void;
   onOpenCashFlowTab?: () => void;
   onOpenVoiceModal?: () => void;
+  onOpenImageModal?: () => void;
   onToggleSidebar?: () => void;
   isDarkMode?: boolean;
   onOpenProfileModal?: () => void;
@@ -164,6 +167,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   onUpgradeToPro,
   onOpenCashFlowTab,
   onOpenVoiceModal,
+  onOpenImageModal,
   onToggleSidebar,
   isDarkMode = false,
   onOpenProfileModal,
@@ -1133,8 +1137,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           Acciones rápidas
         </h4>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5">
-          {/* Card 1: Cuentas y saldos (Lila muy pálido #F7F3FC) */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5">
+          {/* Card 1: Cuentas y saldos */}
           <button
             type="button"
             onClick={() => onNavigateTab?.('wallets')}
@@ -1151,7 +1155,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </span>
           </button>
 
-          {/* Card 2: Cuotas (Rosa muy pálido #FFF1F5) */}
+          {/* Card 2: Cuotas */}
           <button
             type="button"
             onClick={() => onNavigateTab?.('installments')}
@@ -1168,7 +1172,41 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </span>
           </button>
 
-          {/* Card 3: Importar resumen (Celeste muy pálido #F0F7FC) */}
+          {/* Card 3: Escanear comprobante */}
+          <button
+            type="button"
+            onClick={() => onOpenImageModal?.()}
+            className="bg-[#F4EEFF] hover:bg-[#EAE0FF] border border-[#DFD1FA] rounded-xl sm:rounded-2xl p-1.5 sm:p-2 flex flex-col justify-between h-11 sm:h-12 transition-all cursor-pointer group text-left"
+          >
+            <div className="flex items-center justify-between w-full">
+              <div className="w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-md sm:rounded-lg bg-[#6936F5] text-white flex items-center justify-center shadow-2xs">
+                <Camera className="w-3 h-3" />
+              </div>
+              <ChevronRight className="w-2.5 h-2.5 text-[#6936F5] group-hover:translate-x-0.5 transition-transform" />
+            </div>
+            <span className="text-[10px] sm:text-[11px] font-bold text-[#29344D] leading-tight truncate">
+              Escanear foto
+            </span>
+          </button>
+
+          {/* Card 4: Gasto por voz */}
+          <button
+            type="button"
+            onClick={() => onOpenVoiceModal?.()}
+            className="bg-[#FFF4EF] hover:bg-[#FFE9DF] border border-[#FADAD0] rounded-xl sm:rounded-2xl p-1.5 sm:p-2 flex flex-col justify-between h-11 sm:h-12 transition-all cursor-pointer group text-left"
+          >
+            <div className="flex items-center justify-between w-full">
+              <div className="w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-md sm:rounded-lg bg-[#F95420] text-white flex items-center justify-center shadow-2xs">
+                <Mic className="w-3 h-3" />
+              </div>
+              <ChevronRight className="w-2.5 h-2.5 text-[#F95420] group-hover:translate-x-0.5 transition-transform" />
+            </div>
+            <span className="text-[10px] sm:text-[11px] font-bold text-[#29344D] leading-tight truncate">
+              Gasto por voz
+            </span>
+          </button>
+
+          {/* Card 5: Importar resumen */}
           <button
             type="button"
             onClick={() => {
@@ -1191,7 +1229,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </span>
           </button>
 
-          {/* Card 4: Metas (Crema muy suave #FFF8E8) */}
+          {/* Card 6: Metas */}
           <button
             type="button"
             onClick={() => onNavigateTab?.('goals')}

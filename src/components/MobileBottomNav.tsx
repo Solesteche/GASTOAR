@@ -20,13 +20,15 @@ import {
   TrendingUp,
   Coins,
   Compass,
-  Wallet
+  Wallet,
+  Camera
 } from 'lucide-react';
 
 interface MobileBottomNavProps {
   activeTab: string;
   onSelectTab: (tab: any) => void;
   onOpenVoiceExpense: () => void;
+  onOpenImageExpense?: () => void;
   onToggleSidebar?: () => void;
   hasDebt: boolean;
   urgentVencimientosCount?: number;
@@ -37,6 +39,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   activeTab,
   onSelectTab,
   onOpenVoiceExpense,
+  onOpenImageExpense,
   onToggleSidebar,
   hasDebt,
   urgentVencimientosCount = 0,
@@ -204,6 +207,21 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                 </div>
                 <span>Gasto por Voz</span>
               </button>
+
+              {onOpenImageExpense && (
+                <button
+                  onClick={() => {
+                    setIsMoreOpen(false);
+                    onOpenImageExpense();
+                  }}
+                  className="p-3 rounded-2xl border bg-indigo-50/70 border-indigo-200/80 text-indigo-950 flex flex-col items-center gap-1.5 transition-all cursor-pointer"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs">
+                    <Camera className="w-4.5 h-4.5" />
+                  </div>
+                  <span>Por Imagen</span>
+                </button>
+              )}
 
               <button
                 onClick={() => handleMoreItemClick('settings')}

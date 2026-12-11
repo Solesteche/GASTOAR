@@ -8,7 +8,8 @@ import {
   LogOut,
   HelpCircle,
   Mic,
-  Download
+  Download,
+  Camera
 } from 'lucide-react';
 import { CoupleProfile, ExpenseMode, UserAccount } from '../types';
 import { GastoArBrand } from './GastoArLogo';
@@ -23,6 +24,7 @@ interface HeaderProps {
   onOpenIncomeModal?: () => void;
   onOpenProfileModal?: () => void;
   onOpenAiModal?: () => void;
+  onOpenImageModal?: () => void;
   onNavigateHome?: () => void;
   onToggleSidebar?: () => void;
   isSidebarPinned?: boolean;
@@ -42,6 +44,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenIncomeModal,
   onOpenProfileModal,
   onOpenAiModal,
+  onOpenImageModal,
   onNavigateHome,
   onToggleSidebar,
   isDemoMode = false,
@@ -245,6 +248,19 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
+          {/* Image Receipt Scanner Button (Desktop/Tablet) */}
+          {onOpenImageModal && (
+            <button
+              type="button"
+              onClick={onOpenImageModal}
+              title="Escanear comprobante / ticket con IA"
+              aria-label="Escanear comprobante con IA"
+              className="hidden md:flex w-10 h-10 rounded-xl bg-purple-50 hover:bg-purple-100 text-[#7928CA] transition-all items-center justify-center border border-purple-200/80 cursor-pointer shadow-2xs active:scale-95 group"
+            >
+              <Camera className="w-4.5 h-4.5 text-[#7928CA] group-hover:scale-110 transition-transform" />
+            </button>
+          )}
+
           {/* Voice Expense Button with Smart AI Categorization (Desktop/Tablet only; mobile has bottom bar mic) */}
           {onOpenAiModal && (
             <button
@@ -334,6 +350,26 @@ export const Header: React.FC<HeaderProps> = ({
                       <div className="text-[10px] font-normal text-slate-400">Sueldo, freelance o cobro</div>
                     </div>
                   </button>
+
+                  {/* Option 3: Escanear Imagen / Ticket */}
+                  {onOpenImageModal && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAddMenu(false);
+                        onOpenImageModal();
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-slate-700 hover:text-[#6936F5] hover:bg-purple-50/70 flex items-center gap-2.5 transition-colors cursor-pointer border-t border-purple-50"
+                    >
+                      <div className="w-7 h-7 rounded-lg bg-indigo-100 text-[#6936F5] flex items-center justify-center shrink-0">
+                        <Camera className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <div className="leading-tight">Escanear Imagen</div>
+                        <div className="text-[10px] font-normal text-slate-400">Ticket, MP, MODO o VEP</div>
+                      </div>
+                    </button>
+                  )}
                 </div>
               )}
             </div>

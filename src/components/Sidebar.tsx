@@ -25,7 +25,8 @@ import {
   ArrowUpRight,
   CalendarClock,
   Mic,
-  Wallet
+  Wallet,
+  Camera
 } from 'lucide-react';
 import { CoupleProfile, ExpenseMode } from '../types';
 import { GastoArBrand, GastoArIcon } from './GastoArLogo';
@@ -46,6 +47,7 @@ interface SidebarProps {
   onOpenCategoryModal: () => void;
   onOpenBudgetModal: () => void;
   onOpenAiModal: () => void;
+  onOpenImageModal?: () => void;
   onOpenCardAlerts?: () => void;
   onOpenSettlementModal: () => void;
   onOpenLogoDownload?: () => void;
@@ -75,6 +77,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenCategoryModal,
   onOpenBudgetModal,
   onOpenAiModal,
+  onOpenImageModal,
   onOpenCardAlerts,
   onOpenSettlementModal,
   onOpenLogoDownload,
@@ -114,6 +117,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'goals', label: 'Metas & Cajas', icon: Target, badge: null },
     { id: 'categories', label: 'Categorías y Subcategorías', icon: FolderPlus, badge: null },
     { id: 'ai', label: 'Gasto por Voz', icon: Mic, badge: 'IA', isModal: true },
+    { id: 'image_scan', label: 'Gasto por Imagen', icon: Camera, badge: 'IA', isModal: true },
     { id: 'settings', label: 'Configuración', icon: Settings, badge: null },
   ];
 
@@ -277,6 +281,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               const Icon = item.icon;
               const isActive = activeTab === item.id;
               const isAiButton = item.id === 'ai';
+              const isImageScanButton = item.id === 'image_scan';
               const isCardAlertsButton = item.id === 'card_alerts';
               const isAdminAuthButton = item.id === 'admin_auth';
 
@@ -288,6 +293,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       onOpenAdminAuth();
                     } else if (isAiButton) {
                       onOpenAiModal();
+                    } else if (isImageScanButton && onOpenImageModal) {
+                      onOpenImageModal();
                     } else {
                       onSelectTab(item.id);
                     }

@@ -35,6 +35,9 @@ import {
 import { 
   AiAssistantModal 
 } from './components/AiAssistantModal';
+import {
+  ReceiptImageModal
+} from './components/ReceiptImageModal';
 import { 
   CategoryManagerModal 
 } from './components/CategoryManagerModal';
@@ -1165,6 +1168,7 @@ export default function App() {
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
   const [initialIsCuotas, setInitialIsCuotas] = useState(false);
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
+  const [isImageModalOpen, setIsImageModalOpen] = useState(false);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [isBudgetModalOpen, setIsBudgetModalOpen] = useState(false);
   const [isBudgetCreateModalOpen, setIsBudgetCreateModalOpen] = useState(false);
@@ -2358,9 +2362,39 @@ export default function App() {
     if (txData.id) {
       // Edit existing transaction
       const existing = transactions.find(t => t.id === txData.id);
-      savedTx = { ...existing, ...txData, updatedAt: Date.now() } as Transaction;
+      const nextTipoTransaccion = txData.tipoTransaccion || existing?.tipoTransaccion || 'gasto';
+      const isExpenseNow = nextTipoTransaccion !== 'ingreso';
+      const nextTipo = txData.tipo || existing?.tipo || 'individual';
+      const isParejaNow = nextTipo === 'pareja';
+      const validExpenseCat = Object.keys(categoryMap).find(c => c !== 'Ingresos') || 'Alimentación & Bebidas';
+      const nextCategoria = isExpenseNow
+        ? (txData.categoria && txData.categoria !== 'Ingresos' ? txData.categoria : validExpenseCat)
+        : 'Ingresos';
+
+      savedTx = {
+        ...existing,
+        ...txData,
+        tipoTransaccion: nextTipoTransaccion,
+        tipo: nextTipo,
+        categoria: nextCategoria,
+        splitType: isExpenseNow && isParejaNow
+          ? (txData.splitType || existing?.splitType || profile.defaultSplit || '50_50')
+          : undefined,
+        user1Percent: isExpenseNow && isParejaNow && (txData.splitType || existing?.splitType) === 'custom_percent'
+          ? txData.user1Percent
+          : undefined,
+        user2Percent: isExpenseNow && isParejaNow && (txData.splitType || existing?.splitType) === 'custom_percent'
+          ? txData.user2Percent
+          : undefined,
+        esCuotas: isExpenseNow ? Boolean(txData.esCuotas) : false,
+        cuotasTotal: isExpenseNow && txData.esCuotas ? txData.cuotasTotal : undefined,
+        cuotaActual: isExpenseNow && txData.esCuotas ? txData.cuotaActual : undefined,
+        montoCuota: isExpenseNow && txData.esCuotas ? txData.montoCuota : undefined,
+        tarjetaNombre: isExpenseNow && txData.esCuotas ? txData.tarjetaNombre : undefined,
+        updatedAt: Date.now(),
+      } as Transaction;
       setTransactions(prev => prev.map(t => (t.id === txData.id ? savedTx : t)));
-      showToast(txData.tipoTransaccion === 'ingreso' ? 'Ingreso actualizado correctamente' : 'Gasto actualizado correctamente', 'success');
+      showToast(nextTipoTransaccion === 'ingreso' ? 'Ingreso actualizado correctamente' : 'Gasto actualizado correctamente', 'success');
     } else {
       // Create new transaction
       const isIncome = txData.tipoTransaccion === 'ingreso';
@@ -2382,6 +2416,12 @@ export default function App() {
         user1Amount: txData.user1Amount,
         user2Amount: txData.user2Amount,
         metodoPago: txData.metodoPago || 'Débito',
+        inputMethod: txData.inputMethod,
+        audioTranscription: txData.audioTranscription,
+        confidence: txData.confidence,
+        learnedPreferenceApplied: txData.learnedPreferenceApplied,
+        learnedMerchantId: txData.learnedMerchantId,
+        hora: txData.hora,
         walletId: txData.walletId,
         comprobanteUrl: txData.comprobanteUrl,
         tarjetaNombre: txData.tarjetaNombre,
@@ -2389,6 +2429,8 @@ export default function App() {
         cuotasTotal: txData.cuotasTotal,
         cuotaActual: txData.cuotaActual,
         montoCuota: txData.montoCuota,
+        primerMesCuota: txData.primerMesCuota,
+        fechaPrimerPago: txData.fechaPrimerPago,
         tipoTransaccion: isIncome ? 'ingreso' : 'gasto',
         createdAt: nowMs,
         updatedAt: nowMs,
@@ -4208,6 +4250,7 @@ export default function App() {
         onOpenCategoryModal={() => setIsCategoryModalOpen(true)}
         onOpenBudgetModal={() => setIsBudgetModalOpen(true)}
         onOpenAiModal={() => setIsAiModalOpen(true)}
+        onOpenImageModal={() => setIsImageModalOpen(true)}
         onOpenCardAlerts={() => setIsCardAlertsModalOpen(true)}
         onOpenSettlementModal={() => setIsSettlementModalOpen(true)}
         onOpenLogoDownload={() => setIsLogoModalOpen(true)}
@@ -4239,6 +4282,7 @@ export default function App() {
           onOpenIncomeModal={() => setIsIncomeModalOpen(true)}
           onOpenProfileModal={() => setIsProfileModalOpen(true)}
           onOpenAiModal={() => setIsAiModalOpen(true)}
+          onOpenImageModal={() => setIsImageModalOpen(true)}
           onNavigateHome={() => setActiveTab('dashboard')}
           onToggleSidebar={() => setIsSidebarOpenMobile(prev => !prev)}
           isSidebarPinned={isSidebarPinned}
@@ -4436,6 +4480,7 @@ export default function App() {
               onResetData={handleGuestDemo}
               onNavigateTab={(tab) => setActiveTab(tab)}
               onOpenCloudSync={() => setIsCloudSyncModalOpen(true)}
+              onOpenImageModal={() => setIsImageModalOpen(true)}
               onOpenNewTransaction={() => {
                 setEditingTransaction(null);
                 setInitialIsCuotas(false);
@@ -4484,6 +4529,8 @@ export default function App() {
                 isPro={currentPlanId === 'pro_ai' || isAdmin || isDemoMode}
                 onUpgradeToPro={() => setActiveTab('subscriptions')}
                 onOpenCashFlowTab={() => setActiveTab('cashflow')}
+                onOpenVoiceModal={() => setIsAiModalOpen(true)}
+                onOpenImageModal={() => setIsImageModalOpen(true)}
                 onOpenProfileModal={() => setIsProfileModalOpen(true)}
                 onOpenSettlementModal={() => setIsSettlementModalOpen(true)}
                 onOpenImportModal={() => {
@@ -4674,6 +4721,7 @@ export default function App() {
           else setActiveTab(tab);
         }}
         onOpenVoiceExpense={() => setIsAiModalOpen(true)}
+        onOpenImageExpense={() => setIsImageModalOpen(true)}
         onToggleSidebar={() => setIsSidebarOpenMobile(prev => !prev)}
         hasDebt={debtInfo.debtAmount > 0}
         urgentVencimientosCount={urgentCount}
@@ -4756,6 +4804,19 @@ export default function App() {
         onAddGoalContribution={handleAddContribution}
         onAddTransaction={handleSaveTransaction}
         onShowToast={showToast}
+        onOpenImageModal={() => setIsImageModalOpen(true)}
+      />
+
+      <ReceiptImageModal
+        isOpen={isImageModalOpen}
+        onClose={() => setIsImageModalOpen(false)}
+        onAddTransaction={handleSaveTransaction}
+        categoryMap={categoryMap}
+        profile={profile}
+        wallets={wallets}
+        activeMode={activeMode}
+        onShowToast={showToast}
+        onOpenVoiceModal={() => setIsAiModalOpen(true)}
       />
 
       <CategoryManagerModal

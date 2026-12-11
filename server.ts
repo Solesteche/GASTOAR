@@ -2028,7 +2028,7 @@ REGLAS ESTRICTAS DE CLASIFICACIÓN PARA ARGENTINA:
 - Si menciona expensas -> Categoría: "Expensas", Subcategoría: "Expensas Ordinarias".
 - Si menciona luz, Edenor, Edesur, gas, Metrogas, Naturgy, Camuzzi, agua, AySA, internet, Fibertel, Personal, Claro, Movistar, celular -> Categoría: "Servicios".
 - Si menciona fondo para, al fondo, a la meta, aporte a meta, ahorro para, para mendoza, fondo mendoza -> tipoOperacion: "meta", categoria: "Ahorro", subcategoria: "Metas & Fondos".
-- Si menciona sueldo, cobro, ingreso, cobré, honorarios, aguinaldo -> tipoOperacion: "ingreso", categoria: "Ingresos".
+- Si menciona sueldo, cobré, me pagaron, honorarios, aguinaldo (sin verbos de gasto como "gasté", "pagué", "compré", "me cobró", "me cobraron") -> tipoOperacion: "ingreso", categoria: "Ingresos". Si dice "me cobró" o "me cobraron", es un egreso/gasto (tipoOperacion: "gasto").
 
 Categorías disponibles en la app: ${JSON.stringify(availableCategories || [])}.
 Mapa de subcategorías: ${JSON.stringify(categoryMap || {})}.
@@ -2053,7 +2053,7 @@ Usuarios de la cuenta: ${JSON.stringify(userNames || ["Yo", "Mi Pareja"])}.`;
     }
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
+      model: "gemini-4-hydrogen",
       contents: contentsPayload,
       config: {
         systemInstruction: systemPrompt,
@@ -2148,16 +2148,14 @@ Usuarios de la cuenta: ${JSON.stringify(userNames || ["Yo", "Mi Pareja"])}.`;
       combinedContext.includes('fondo mendoza') ||
       combinedContext.includes('para mendoza');
 
-    const isIngresoDetected = !isMetaDetected && (
+    const hasExplicitExpenseVerb = /\b(gast[eé]|gasto|gastamos|pagu[eé]|pagamos|compr[eé]|compramos|me\s+cobr[oó]|me\s+cobraron|nos\s+cobr[oó]|nos\s+cobraron|cobraron|me\s+sali[oó]|sali[oó]|cost[oó]|abon[eé]|abono|egreso|egresos)\b/i.test(combinedContext);
+    const hasExplicitIncomeCue =
+      !hasExplicitExpenseVerb &&
+      /\b(sueldo|salario|cobr[eé]|cobramos|me\s+pagaron|nos\s+pagaron|me\s+depositaron|nos\s+depositaron|me\s+transfirieron|pago\s+recibido|honorarios|aguinaldo|entrada\s+de\s+dinero|nuevo\s+ingreso|registrar\s+ingreso|ingreso\s+de)\b/i.test(combinedContext);
+
+    const isIngresoDetected = !isMetaDetected && !hasExplicitExpenseVerb && (
       parsedData.tipoOperacion === 'ingreso' ||
-      combinedContext.includes('sueldo') ||
-      combinedContext.includes('cobré') ||
-      combinedContext.includes('cobre') ||
-      combinedContext.includes('cobro') ||
-      combinedContext.includes('honorarios') ||
-      combinedContext.includes('ingreso de') ||
-      combinedContext.includes('ingresé') ||
-      combinedContext.includes('ingrese')
+      hasExplicitIncomeCue
     );
 
     if (isMetaDetected) {
@@ -2544,6 +2542,297 @@ Usuarios de la cuenta: ${JSON.stringify(userNames || ["Yo", "Mi Pareja"])}.`;
         unconfirmedFields,
         confirmationQuestion
       }
+    });
+  }
+});
+
+// API: Parse receipt / payment screenshot image using Gemini Vision
+app.post("/api/gemini/parse-image", async (req, res) => {
+  try {
+    const {
+      imageBase64,
+      imageDataUrl,
+      mimeType = "image/jpeg",
+      availableCategories,
+      categoryMap,
+      learnedPreferences,
+    } = req.body || {};
+
+    let base64Data = typeof imageBase64 === "string" ? imageBase64.trim() : "";
+    let resolvedMimeType = typeof mimeType === "string" && mimeType.trim() ? mimeType.trim() : "image/jpeg";
+
+    if (!base64Data && typeof imageDataUrl === "string" && imageDataUrl.includes("base64,")) {
+      const [header, dataPart] = imageDataUrl.split("base64,");
+      base64Data = (dataPart || "").trim();
+      const mimeMatch = header.match(/data:([^;]+);/i);
+      if (mimeMatch?.[1]) {
+        resolvedMimeType = mimeMatch[1];
+      }
+    }
+
+    if (!base64Data) {
+      return res.status(400).json({
+        success: false,
+        error: "Se requiere una imagen o captura de comprobante para analizar.",
+      });
+    }
+
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(500).json({
+        success: false,
+        error: "La integración de Gemini no está configurada en el servidor (falta GEMINI_API_KEY).",
+      });
+    }
+
+    const now = new Date();
+    const todayStr = now.toISOString().split("T")[0];
+    const currentYear = now.getFullYear();
+
+    const safeCatMap: Record<string, string[]> =
+      categoryMap && typeof categoryMap === "object" ? categoryMap : {};
+    const catKeys = Array.isArray(availableCategories) && availableCategories.length > 0
+      ? availableCategories.filter((c: string) => c !== "Ingresos")
+      : Object.keys(safeCatMap).filter((c: string) => c !== "Ingresos");
+
+    let learnedPrompt = "";
+    if (Array.isArray(learnedPreferences) && learnedPreferences.length > 0) {
+      learnedPrompt = `\nPREFERENCIAS Y COMERCIOS APRENDIDOS DEL USUARIO (MÁXIMA PRIORIDAD):\n${learnedPreferences
+        .map(
+          (p: any) =>
+            `- Si el comprobante corresponde a "${p.keyword}" o "${p.merchantName}" -> concepto: "${p.merchantName}", categoria: "${p.categoria}", subcategoria: "${p.subcategoria}"${
+              p.defaultMetodoPago ? `, metodoPago preferido: "${p.defaultMetodoPago}"` : ""
+            }.`
+        )
+        .join("\n")}\n`;
+    }
+
+    const ai = getAiClient();
+    const systemPrompt = `Eres un experto lector de comprobantes de pago, tickets físicos y capturas de billeteras virtuales y homebanking de Argentina (Mercado Pago, MODO, Galicia, Santander, BBVA, Brubank, Ualá, Naranja X, ARCA/AFIP VEP, facturas de servicios y tickets de comercios).
+Fecha actual de referencia: ${todayStr} (año ${currentYear}).
+${learnedPrompt}
+REGLAS ESTRICTAS DE EXTRACCIÓN PARA ARGENTINA:
+1. MONTO TOTAL (monto):
+   - Extraé el IMPORTE TOTAL PAGADO / COBRADO del comprobante (ej: "$ 24.591", "Total pagado 49.527,18", "Total $ 123.213,25").
+   - En Argentina el punto "." separa miles y la coma "," separa centavos: "$ 24.591" -> 24591; "49.527,18" -> 49527.18; "$ 123.213,25" -> 123213.25.
+   - El campo "monto" en JSON debe ser un número puro SIN separador de miles (ej: 123213.25).
+   - NUNCA tomes un monto de promoción, reintegro o devolución (ej: "Te devolveremos $20.000", "Ahorraste $5.000", "Tope de reintegro") como "monto". Guardá esa promo en "cashbackInfo" o en "descripcion".
+   - NUNCA confundas número de operación (ej: 194663073678), número de VEP (#1713756493), CUIT (20-25612765-3), número de cliente (1169216622) o últimos 4 dígitos de tarjeta (3559, 5037) con el monto.
+
+2. COMERCIO / CONCEPTO (concepto):
+   - Extraé el nombre claro del comercio, empresa o concepto principal:
+     * "Pagaste a DIA" / "DIA" / "DIA%" -> "Supermercado Día"
+     * "Tuenti Servicios" / "MERPAGO*TUENTIFACTURA" -> "Tuenti Servicios"
+     * "Detalle del VEP Pagado" con "Obligación: Monotributo 2026-11" -> "VEP Monotributo 2026-11"
+   - Si es un servicio o factura con período o número de cliente, incluilo brevemente en "descripcion".
+
+3. TIPO DE OPERACIÓN (tipoOperacion):
+   - "gasto": compras, pagos de facturas, pagos con QR/MODO/Mercado Pago ("Compra", "Pagaste a", "VEP Pagado", "La transacción fue aprobada por la tarjeta de crédito", "Transferiste", débitos).
+   - "ingreso": únicamente si dice explícitamente que recibiste dinero ("Recibiste", "Te transfirieron", "Transferencia recibida", "Acreditación", "Sueldo").
+
+4. MEDIO DE PAGO, TARJETA Y CUOTAS:
+   - "metodoPago" debe ser EXACTAMENTE uno de: "Crédito", "Débito", "Mercado Pago", "Transferencia", "Efectivo", "Otro".
+   - Si menciona "Crédito", "Visa crédito", "Galicia Crédito", "tarjeta de crédito", "En 1 pago", "3 cuotas", etc. -> metodoPago: "Crédito".
+   - "tarjetaNombre": extraé el banco y marca si figura (ej: "Galicia Crédito" con logo Visa -> "Visa Galicia"; "Access Now y PowerCard **** 3559 / Visa crédito" -> "Visa PowerCard"; "Visa" -> "Visa"; "Mastercard BBVA" -> "Mastercard BBVA").
+   - "esCuotas": true SOLO si se pagó en 2 o más cuotas (ej: "3 cuotas", "6 cuotas", "Cuota 02/06"). Si dice "En 1 pago" o "1 pago", entonces esCuotas: false y cuotasTotal: 1.
+
+5. FECHA Y HORA (fecha, hora):
+   - Si muestra día/mes sin año (ej: "11/dic - 11:21"), usá el año ${currentYear}: "${currentYear}-12-11" y hora "11:21".
+   - Si solo muestra hora (ej: "11:48") o período fiscal ("Monotributo 2026-11") sin fecha exacta de pago, usá la fecha de hoy: "${todayStr}".
+   - Formato obligatorio de fecha: YYYY-MM-DD.
+
+6. CATEGORIZACIÓN (categoria, subcategoria):
+   - Elegí exclusivamente de las categorías y subcategorías disponibles:
+     Categorías: ${JSON.stringify(catKeys)}
+     Mapa: ${JSON.stringify(safeCatMap)}
+   - Guías rápidas:
+     * Tuenti / Personal / Claro / Movistar -> "Servicios" > "Telefonía Celular & Planes Móviles (Personal, Claro, Movistar)"
+     * DIA / Coto / Carrefour / Jumbo / Vea / Disco / Supermercado -> "Alimentación & Bebidas" > "Supermercado & Hipermercado"
+     * VEP / Monotributo / AFIP / ARCA / Impuestos / Edenor / Edesur / Metrogas / AySA / Fibertel -> usar categoría "Impuestos" si existe, sino "Servicios" con la subcategoría más afín.
+     * Farmacity / Farmacia / OSDE / Swiss Medical -> "Salud"
+     * YPF / Shell / Axion / SUBE / Uber / Cabify -> "Transporte & Movilidad"`;
+
+    const response: any = await ai.models.generateContent({
+      model: "gemini-4-hydrogen",
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              mimeType: resolvedMimeType,
+              data: base64Data,
+            },
+          },
+          {
+            text: "Analizá esta imagen de comprobante, ticket o captura de pago argentina y devolvé los datos estructurados en JSON siguiendo estrictamente las reglas.",
+          },
+        ],
+      },
+      config: {
+        systemInstruction: systemPrompt,
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            concepto: { type: Type.STRING, description: "Nombre del comercio, servicio u obligación" },
+            descripcion: { type: Type.STRING, description: "Detalle breve (ej. Nro operación, CUIT, promo reintegro, nro cliente)" },
+            monto: { type: Type.NUMBER, description: "Importe total pagado numérico sin separador de miles (ej: 123213.25)" },
+            moneda: { type: Type.STRING, description: "ARS o USD" },
+            tipoOperacion: { type: Type.STRING, description: "gasto o ingreso" },
+            categoria: { type: Type.STRING, description: "Categoría exacta del mapa disponible" },
+            subcategoria: { type: Type.STRING, description: "Subcategoría exacta del mapa disponible" },
+            fecha: { type: Type.STRING, description: "Fecha YYYY-MM-DD" },
+            hora: { type: Type.STRING, description: "Hora HH:MM si está visible" },
+            metodoPago: { type: Type.STRING, description: "Crédito, Débito, Mercado Pago, Transferencia, Efectivo u Otro" },
+            tarjetaNombre: { type: Type.STRING, description: "Nombre de la tarjeta o banco si figura (ej: Visa Galicia, Visa)" },
+            esCuotas: { type: Type.BOOLEAN, description: "true solo si es en 2 o más cuotas" },
+            cuotasTotal: { type: Type.NUMBER, description: "Cantidad total de cuotas (1 si fue en 1 pago)" },
+            cuotaActual: { type: Type.NUMBER, description: "Cuota actual si figura (por defecto 1)" },
+            numeroOperacion: { type: Type.STRING, description: "Número de operación, ticket o VEP si figura" },
+            cashbackInfo: { type: Type.STRING, description: "Texto de reintegro o promo si figura (ej: Te devolveremos $20.000)" },
+            textoDetectado: { type: Type.STRING, description: "Resumen breve del texto clave leído de la imagen" },
+          },
+          required: ["concepto", "monto", "tipoOperacion", "categoria", "subcategoria", "metodoPago"],
+        },
+      },
+    });
+
+    const rawText = (response.text || "{}").trim();
+    let sanitizedText = rawText.replace(/"monto"\s*:\s*(\d{1,4})\.(\d{3})(?!\d)/g, '"monto": $1$2');
+    sanitizedText = sanitizedText.replace(/"monto"\s*:\s*(\d{1,3})\.(\d{3})\.(\d{3})/g, '"monto": $1$2$3');
+    const parsed = JSON.parse(sanitizedText);
+
+    const parsedMontoRaw = typeof parsed.monto === "string"
+      ? parseArgentineAmount(parsed.monto) || Number(parsed.monto.replace(/\./g, "").replace(",", "."))
+      : Number(parsed.monto);
+    const monto = Number.isFinite(parsedMontoRaw) && parsedMontoRaw > 0
+      ? Number(parsedMontoRaw.toFixed(2))
+      : 0;
+
+    if (monto <= 0) {
+      return res.status(422).json({
+        success: false,
+        error: "No pudimos detectar un monto válido en la imagen. Probá con una captura más nítida.",
+      });
+    }
+
+    const rawTextLower = `${parsed.concepto || ""} ${parsed.descripcion || ""} ${parsed.textoDetectado || ""}`.toLowerCase();
+    let concepto = String(parsed.concepto || "Comprobante escaneado").trim();
+    if (/\bpagaste a dia\b|\bsupermercado d[ií]a\b|\bdia%\b/i.test(rawTextLower) || /^dia$/i.test(concepto)) {
+      concepto = "Supermercado Día";
+    }
+
+    const tipoOperacion: "gasto" | "ingreso" = parsed.tipoOperacion === "ingreso" ? "ingreso" : "gasto";
+    const allowedMethods = ["Crédito", "Débito", "Mercado Pago", "Transferencia", "Efectivo", "Otro"];
+    let metodoPago = allowedMethods.includes(parsed.metodoPago) ? parsed.metodoPago : "Débito";
+
+    const rawCuotasTotal = Number(parsed.cuotasTotal) || 1;
+    const esCuotas = Boolean(parsed.esCuotas) && rawCuotasTotal > 1;
+    const cuotasTotal = esCuotas ? rawCuotasTotal : 1;
+    const cuotaActual = esCuotas ? Math.max(1, Math.min(cuotasTotal, Number(parsed.cuotaActual) || 1)) : 1;
+    if (esCuotas) {
+      metodoPago = "Crédito";
+    }
+
+    let tarjetaNombre = typeof parsed.tarjetaNombre === "string" ? parsed.tarjetaNombre.trim() : "";
+    if (!tarjetaNombre && metodoPago === "Crédito") {
+      if (rawTextLower.includes("galicia") && rawTextLower.includes("visa")) tarjetaNombre = "Visa Galicia";
+      else if (rawTextLower.includes("galicia")) tarjetaNombre = "Banco Galicia";
+      else if (rawTextLower.includes("visa")) tarjetaNombre = "Visa";
+      else if (rawTextLower.includes("master")) tarjetaNombre = "Mastercard";
+    }
+
+    // Category validation & learned preference override
+    let categoria = tipoOperacion === "ingreso"
+      ? "Ingresos"
+      : (catKeys.includes(parsed.categoria) ? parsed.categoria : (catKeys[0] || "Alimentación & Bebidas"));
+    let subcategoria = tipoOperacion === "ingreso"
+      ? (parsed.subcategoria || "Sueldo")
+      : (safeCatMap[categoria]?.includes(parsed.subcategoria)
+        ? parsed.subcategoria
+        : (safeCatMap[categoria]?.[0] || "General"));
+
+    if (tipoOperacion === "gasto") {
+      if (/\btuenti\b|\bpersonal\b|\bclaro\b|\bmovistar\b/i.test(rawTextLower) && safeCatMap["Servicios"]) {
+        categoria = "Servicios";
+        const telSub = safeCatMap["Servicios"].find((s: string) => /telefon[ií]a|celular|m[oó]vil/i.test(s));
+        if (telSub) subcategoria = telSub;
+      } else if (/\bsupermercado d[ií]a\b|\bdia\b|\bcoto\b|\bcarrefour\b|\bjumbo\b/i.test(rawTextLower) && safeCatMap["Alimentación & Bebidas"]) {
+        categoria = "Alimentación & Bebidas";
+        const superSub = safeCatMap["Alimentación & Bebidas"].find((s: string) => /supermercado/i.test(s));
+        if (superSub) subcategoria = superSub;
+      }
+
+      if (Array.isArray(learnedPreferences)) {
+        const matchedRule = learnedPreferences.find((rule: any) => {
+          const kw = String(rule.keyword || "").toLowerCase().trim();
+          const mn = String(rule.merchantName || "").toLowerCase().trim();
+          return (kw && rawTextLower.includes(kw)) || (mn && rawTextLower.includes(mn));
+        });
+        if (matchedRule && safeCatMap[matchedRule.categoria]) {
+          categoria = matchedRule.categoria;
+          subcategoria = safeCatMap[categoria].includes(matchedRule.subcategoria)
+            ? matchedRule.subcategoria
+            : (safeCatMap[categoria][0] || subcategoria);
+          if (matchedRule.merchantName) concepto = matchedRule.merchantName;
+        }
+      }
+    }
+
+    const rawFecha = typeof parsed.fecha === "string" ? parsed.fecha.trim() : "";
+    const fecha = /^\d{4}-\d{2}-\d{2}$/.test(rawFecha) ? rawFecha : todayStr;
+    const moneda = parsed.moneda === "USD" ? "USD" : "ARS";
+
+    const descParts: string[] = [];
+    if (parsed.descripcion && String(parsed.descripcion).trim()) {
+      descParts.push(String(parsed.descripcion).trim());
+    }
+    if (parsed.cashbackInfo && String(parsed.cashbackInfo).trim() && !descParts.some(d => d.toLowerCase().includes("devolver"))) {
+      descParts.push(`Promo: ${String(parsed.cashbackInfo).trim()}`);
+    }
+    if (parsed.numeroOperacion && String(parsed.numeroOperacion).trim() && !descParts.some(d => d.includes(String(parsed.numeroOperacion)))) {
+      descParts.push(`Op. #${String(parsed.numeroOperacion).trim()}`);
+    }
+
+    return res.json({
+      success: true,
+      data: {
+        concepto,
+        descripcion: descParts.join(" · "),
+        monto,
+        moneda,
+        tipoOperacion,
+        categoria,
+        subcategoria,
+        fecha,
+        hora: typeof parsed.hora === "string" ? parsed.hora.trim() : undefined,
+        metodoPago,
+        tarjetaNombre: metodoPago === "Crédito" ? (tarjetaNombre || "Visa") : undefined,
+        esCuotas,
+        cuotasTotal,
+        cuotaActual,
+        montoCuota: esCuotas ? Number((monto / cuotasTotal).toFixed(2)) : undefined,
+        numeroOperacion: typeof parsed.numeroOperacion === "string" ? parsed.numeroOperacion.trim() : undefined,
+        cashbackInfo: typeof parsed.cashbackInfo === "string" ? parsed.cashbackInfo.trim() : undefined,
+        textoDetectado: typeof parsed.textoDetectado === "string" ? parsed.textoDetectado.trim() : undefined,
+      },
+    });
+  } catch (error: any) {
+    console.error("Error in /api/gemini/parse-image:", error);
+    const msg = String(error?.message || "");
+    if (msg.includes("403") || msg.includes("API_KEY_INVALID")) {
+      return res.status(403).json({
+        success: false,
+        error: "La clave de Gemini no es válida o no tiene permisos. Revisala en Settings > Secrets.",
+      });
+    }
+    if (msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED")) {
+      return res.status(429).json({
+        success: false,
+        error: "Se alcanzó el límite temporal de lecturas con IA. Intentá de nuevo en unos segundos.",
+      });
+    }
+    return res.status(500).json({
+      success: false,
+      error: "No pudimos leer la imagen del comprobante. Verificá que sea legible o intentá con otra captura.",
     });
   }
 });
@@ -3301,7 +3590,7 @@ app.post("/api/import/analyze", async (req, res) => {
         });
 
         const response = await ai.models.generateContent({
-          model: "gemini-3.8-flash",
+          model: "gemini-4-hydrogen",
           contents: [{ role: "user", parts }],
           config: {
             responseMimeType: "application/json",

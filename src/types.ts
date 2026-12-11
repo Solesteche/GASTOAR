@@ -31,8 +31,8 @@ export interface Transaction {
   user1Amount?: number;
   user2Amount?: number;
   metodoPago?: PaymentMethod;
-  // Spoken voice & AI interpretation audit fields
-  inputMethod?: 'audio' | 'manual';
+  // Spoken voice, image & AI interpretation audit fields
+  inputMethod?: 'audio' | 'image' | 'manual';
   audioTranscription?: string;
   confidence?: TransactionConfidence;
   // Installment (Cuotas) fields
@@ -43,6 +43,7 @@ export interface Transaction {
   tarjetaNombre?: string; // e.g. "Visa Santander", "Mastercard BBVA", "Amex Galicia", etc.
   primerMesCuota?: string; // YYYY-MM representing the first billing month
   fechaPrimerPago?: string; // YYYY-MM-DD exact due date / payment date of the 1st installment
+  hora?: string;
   notas?: string;
   comprobanteUrl?: string;
   createdAt?: number;
