@@ -22,7 +22,9 @@ import {
   Compass,
   Wallet,
   Camera,
-  PenLine
+  PenLine,
+  Plus,
+  ArrowDownLeft
 } from 'lucide-react';
 
 interface MobileBottomNavProps {
@@ -31,6 +33,7 @@ interface MobileBottomNavProps {
   onOpenVoiceExpense: () => void;
   onOpenImageExpense?: () => void;
   onOpenManualExpense?: () => void;
+  onOpenIncomeExpense?: () => void;
   onToggleSidebar?: () => void;
   hasDebt: boolean;
   urgentVencimientosCount?: number;
@@ -43,6 +46,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   onOpenVoiceExpense,
   onOpenImageExpense,
   onOpenManualExpense,
+  onOpenIncomeExpense,
   onToggleSidebar,
   hasDebt,
   urgentVencimientosCount = 0,
@@ -69,7 +73,9 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     onSelectTab(tab);
   };
 
-  const isMoreTabActive = ['wallets', 'installments', 'charts', 'couple_balance', 'goals', 'budgets', 'categories', 'ai', 'cashflow', 'currency'].includes(activeTab);
+  const isMovimientosActive = ['transactions', 'installments', 'couple_balance', 'charts'].includes(activeTab);
+  const isFlowActive = ['cashflow', 'card_alerts'].includes(activeTab);
+  const isMoreTabActive = ['wallets', 'goals', 'budgets', 'categories', 'currency', 'settings', 'profile', 'subscriptions'].includes(activeTab);
 
   return (
     <>
@@ -338,10 +344,33 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-extrabold text-slate-900 leading-tight">
-                    Carga manual
+                    Gasto manual
                   </p>
                   <p className="text-[11px] text-slate-500 leading-tight mt-0.5 truncate">
-                    Completar gasto o ingreso paso a paso
+                    Compra, cuotas o salida
+                  </p>
+                </div>
+              </button>
+            )}
+
+            {onOpenIncomeExpense && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsQuickRegisterOpen(false);
+                  onOpenIncomeExpense();
+                }}
+                className="w-full min-h-[48px] px-3 py-2 rounded-2xl bg-purple-50/70 hover:bg-purple-100 border border-purple-200/80 flex items-center gap-3 text-left transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <div className="w-10 h-10 rounded-xl bg-[#7928CA] text-white flex items-center justify-center shrink-0 shadow-xs">
+                  <ArrowDownLeft className="w-4.5 h-4.5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-extrabold text-[#2E0854] leading-tight">
+                    Ingreso
+                  </p>
+                  <p className="text-[11px] text-purple-700/80 leading-tight mt-0.5 truncate">
+                    Sueldo, freelance o cobro
                   </p>
                 </div>
               </button>
@@ -350,22 +379,22 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         </div>
       )}
 
-      {/* Main Bottom Bar (Exact match to Screenshot 1: Inicio | Gastos | (+) | Reportes | Más) */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-xl border-t border-purple-100 px-3 py-1.5 shadow-[0_-4px_20px_rgba(46,8,84,0.08)] safe-area-inset-bottom">
-        <div className="flex items-center justify-around">
-          
+      {/* Main Bottom Bar */}
+      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#0d041a]/95 backdrop-blur-xl border-t border-purple-100 dark:border-purple-900/40 px-1.5 sm:px-3 py-1.5 shadow-[0_-4px_20px_rgba(46,8,84,0.08)] safe-area-inset-bottom">
+        <div className="grid grid-cols-5 items-center w-full max-w-lg mx-auto">
+
           {/* 1. Inicio */}
           <button
             onClick={() => {
               setIsQuickRegisterOpen(false);
               onSelectTab('dashboard');
             }}
-            className={`flex flex-col items-center justify-center p-1.5 rounded-xl transition-all cursor-pointer ${
-              activeTab === 'dashboard' ? 'text-[#7928CA] font-black scale-105' : 'text-slate-400 hover:text-slate-700'
+            className={`w-full min-w-0 flex flex-col items-center justify-center py-1.5 px-1 rounded-xl transition-all cursor-pointer ${
+              activeTab === 'dashboard' ? 'text-[#7928CA] dark:text-purple-300 font-black' : 'text-slate-400 hover:text-slate-700'
             }`}
           >
-            <Home className="w-5 h-5" />
-            <span className="text-[10px] mt-0.5 font-bold">Inicio</span>
+            <Home className="w-5 h-5 shrink-0" />
+            <span className="text-[10px] mt-0.5 font-bold truncate max-w-full">Inicio</span>
           </button>
 
           {/* 2. Movimientos */}
@@ -374,54 +403,52 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               setIsQuickRegisterOpen(false);
               onSelectTab('transactions');
             }}
-            className={`flex flex-col items-center justify-center p-1.5 rounded-xl transition-all cursor-pointer ${
-              activeTab === 'transactions' ? 'text-[#7928CA] font-black scale-105' : 'text-slate-400 hover:text-slate-700'
+            className={`w-full min-w-0 flex flex-col items-center justify-center py-1.5 px-1 rounded-xl transition-all cursor-pointer ${
+              isMovimientosActive ? 'text-[#7928CA] dark:text-purple-300 font-black' : 'text-slate-400 hover:text-slate-700'
             }`}
           >
-            <Receipt className="w-5 h-5" />
-            <span className="text-[10px] mt-0.5 font-bold">Movimientos</span>
+            <Receipt className="w-5 h-5 shrink-0" />
+            <span className="text-[10px] mt-0.5 font-bold truncate max-w-full">Movim.</span>
           </button>
 
-          {/* 3. Center Floating Quick Register Button (opens Voice / Photo / Manual chooser) */}
-          <button
-            type="button"
-            onClick={() => setIsQuickRegisterOpen((prev) => !prev)}
-            className={`flex items-center justify-center -mt-5 text-white w-12 h-12 rounded-full shadow-lg active:scale-95 transition-all border-2 border-white cursor-pointer ${
-              isQuickRegisterOpen
-                ? 'bg-slate-900 shadow-slate-900/35 rotate-90'
-                : 'bg-gradient-to-tr from-[#E04412] via-[#F95420] to-[#FF7A45] hover:from-[#D03808] hover:to-[#F95420] shadow-orange-500/35'
-            }`}
-            title="Registrar por voz, foto o manual"
-            aria-label="Opciones de registro"
-            aria-expanded={isQuickRegisterOpen}
-          >
-            {isQuickRegisterOpen ? (
-              <X className="w-5 h-5 stroke-[2.5]" />
-            ) : (
-              <Mic className="w-5 h-5 stroke-[2.5]" />
-            )}
-          </button>
+          {/* 3. Center Floating Unified "+ Registrar" Button */}
+          <div className="flex items-center justify-center">
+            <button
+              type="button"
+              onClick={() => setIsQuickRegisterOpen((prev) => !prev)}
+              className={`flex items-center justify-center -mt-5 text-white w-12 h-12 rounded-full shadow-lg active:scale-95 transition-all border-2 border-white dark:border-[#0d041a] cursor-pointer shrink-0 ${
+                isQuickRegisterOpen
+                  ? 'bg-slate-900 shadow-slate-900/35 rotate-45'
+                  : 'bg-gradient-to-tr from-[#E04412] via-[#F95420] to-[#FF7A45] hover:from-[#D03808] hover:to-[#F95420] shadow-orange-500/35'
+              }`}
+              title="Registrar gasto, ingreso, voz o foto"
+              aria-label="Registrar"
+              aria-expanded={isQuickRegisterOpen}
+            >
+              <Plus className="w-6 h-6 stroke-[2.8]" />
+            </button>
+          </div>
 
-          {/* 4. Vencimientos */}
+          {/* 4. Flujo y Vencimientos */}
           <button
             onClick={() => {
               setIsQuickRegisterOpen(false);
-              onSelectTab('card_alerts');
+              onSelectTab('cashflow');
             }}
-            className={`flex flex-col items-center justify-center p-1.5 rounded-2xl transition-all cursor-pointer relative ${
-              activeTab === 'card_alerts' ? 'bg-[#F4EEFF] text-[#7C3AED] font-black px-3.5' : 'text-slate-400 hover:text-slate-700'
+            className={`w-full min-w-0 flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl transition-all cursor-pointer relative ${
+              isFlowActive ? 'bg-[#F4EEFF] dark:bg-purple-950/60 text-[#7C3AED] dark:text-purple-300 font-black' : 'text-slate-400 hover:text-slate-700'
             }`}
-            title="Vencimientos"
+            title="Vencimientos y Flujo"
           >
             <div className="relative">
-              <CalendarClock className="w-5 h-5" />
+              <CalendarClock className="w-5 h-5 shrink-0" />
               {urgentVencimientosCount > 0 && (
                 <span className="absolute -top-1.5 -right-2 px-1 min-w-[15px] h-[15px] rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center animate-pulse border border-white">
                   {urgentVencimientosCount > 9 ? '9+' : urgentVencimientosCount}
                 </span>
               )}
             </div>
-            <span className="text-[10px] mt-0.5 font-bold">Vencimientos</span>
+            <span className="text-[10px] mt-0.5 font-bold truncate max-w-full">Flujo</span>
           </button>
 
           {/* 5. Menú (anteriormente "Más", ahora abre el menú de la app) */}
@@ -434,14 +461,14 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                 setIsMoreOpen(true);
               }
             }}
-            className={`flex flex-col items-center justify-center p-1.5 rounded-xl transition-all cursor-pointer ${
-              isMoreTabActive ? 'text-[#7928CA] font-black scale-105' : 'text-slate-400 hover:text-slate-700'
+            className={`w-full min-w-0 flex flex-col items-center justify-center py-1.5 px-1 rounded-xl transition-all cursor-pointer ${
+              isMoreTabActive ? 'text-[#7928CA] font-black' : 'text-slate-400 hover:text-slate-700'
             }`}
             title="Abrir Menú"
             aria-label="Menú"
           >
-            <Menu className="w-5 h-5" />
-            <span className="text-[10px] mt-0.5 font-bold">Menú</span>
+            <Menu className="w-5 h-5 shrink-0" />
+            <span className="text-[10px] mt-0.5 font-bold truncate max-w-full">Menú</span>
           </button>
 
         </div>

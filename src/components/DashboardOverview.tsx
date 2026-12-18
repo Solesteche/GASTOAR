@@ -21,6 +21,11 @@ import {
   FileUp,
   X,
   User,
+  BellRing,
+  SlidersHorizontal,
+  Clock,
+  FileText,
+  Star,
 } from 'lucide-react';
 import {
   PieChart,
@@ -51,7 +56,12 @@ import { DailyScoreModal } from './DailyScoreModal';
 import { CurrencyModal } from './CurrencyModal';
 import { CashFlowModal } from './CashFlowModal';
 import { BudgetCriticalAlertsModal } from './BudgetCriticalAlertsModal';
-import { CashFlowEngine, CashFlowProjection } from '../CashFlowEngine';
+import { CashFlowEngine, CashFlowProjection, SafeToSpendResult } from '../CashFlowEngine';
+import {
+  getNotificationSettings,
+  saveNotificationSettings,
+} from '../services/localNotificationService';
+import { NOTIF_SETTINGS_EVENT } from '../hooks/useVencimientoNotifications';
 
 export type { Vencimiento };
 
@@ -79,7 +89,7 @@ interface DashboardOverviewProps {
   onOpenCashFlow?: () => void;
   isPro?: boolean;
   onUpgradeToPro?: () => void;
-  onOpenCashFlowTab?: () => void;
+  onOpenCashFlowTab?: (initialView?: 'overview' | 'calendar' | 'alerts') => void;
   onOpenVoiceModal?: () => void;
   onOpenImageModal?: () => void;
   onToggleSidebar?: () => void;
@@ -216,6 +226,26 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
   // Modal de Alertas de Presupuesto
   const [isAlertsModalOpen, setIsAlertsModalOpen] = useState(false);
+
+  // Modal de detalle "Podés gastar hoy"
+  const [isSafeSpendModalOpen, setIsSafeSpendModalOpen] = useState(false);
+  const [notifSettings, setNotifSettings] = useState(() => getNotificationSettings());
+
+  useEffect(() => {
+    const onSync = () => setNotifSettings(getNotificationSettings());
+    window.addEventListener(NOTIF_SETTINGS_EVENT, onSync);
+    window.addEventListener('storage', onSync);
+    return () => {
+      window.removeEventListener(NOTIF_SETTINGS_EVENT, onSync);
+      window.removeEventListener('storage', onSync);
+    };
+  }, []);
+
+  const handleUpdatePayday = (day: number | null) => {
+    const updated = saveNotificationSettings({ customPaydayDay: day });
+    setNotifSettings(updated);
+    window.dispatchEvent(new Event(NOTIF_SETTINGS_EVENT));
+  };
 
   // Ocultar / Mostrar Saldo
   const [isBalanceHidden, setIsBalanceHidden] = useState<boolean>(() => {
@@ -359,18 +389,52 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
   const cashFlowProjection = useMemo<CashFlowProjection | null>(() => {
     try {
-      const scheduled = CashFlowEngine.vencimientosToScheduled(vencimientos || []);
+      const scheduled = CashFlowEngine.collectAllCommitments(transactions, vencimientos || []);
       return CashFlowEngine.calculate(
         transactions,
         availableBalance,
         scheduled,
-        cashFlowDays
+        cashFlowDays,
+        notifSettings.customPaydayDay
       );
     } catch (e) {
       console.error('Error calculando flujo de caja en dashboard:', e);
       return null;
     }
-  }, [transactions, availableBalance, vencimientos, cashFlowDays]);
+  }, [transactions, availableBalance, vencimientos, cashFlowDays, notifSettings.customPaydayDay]);
+
+  // 1) "Podés gastar hoy" (Saldo - Vencimientos y Cuotas hasta próximo cobro / días restantes)
+  const safeToSpend = useMemo<SafeToSpendResult>(() => {
+    return CashFlowEngine.calculateSafeToSpendToday(
+      transactions,
+      availableBalance,
+      vencimientos || [],
+      { customPaydayDay: notifSettings.customPaydayDay }
+    );
+  }, [transactions, availableBalance, vencimientos, notifSettings.customPaydayDay]);
+
+  // Alertas proactivas de saldo y vencimientos sin fondos
+  const proactiveAlerts = useMemo(() => {
+    return CashFlowEngine.evaluateProactivePushAlerts(
+      transactions,
+      availableBalance,
+      vencimientos || [],
+      notifSettings.lowBalanceThreshold,
+      {
+        customPaydayDay: notifSettings.customPaydayDay,
+        enableLowBalanceAlerts: notifSettings.enableLowBalanceAlerts,
+        enableDueShortfallAlerts: notifSettings.enableDueShortfallAlerts,
+      }
+    );
+  }, [
+    transactions,
+    availableBalance,
+    vencimientos,
+    notifSettings.lowBalanceThreshold,
+    notifSettings.customPaydayDay,
+    notifSettings.enableLowBalanceAlerts,
+    notifSettings.enableDueShortfallAlerts,
+  ]);
 
   const cashFlowChartData = useMemo(() => {
     if (!cashFlowProjection?.days) return [];
@@ -734,132 +798,191 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       {/* 3. HERO "SALDO DISPONIBLE" CARD (ALTURA COMPACTA Y MODERNA)         */}
       {/* ═══════════════════════════════════════════════════════════════════ */}
       <div
-        style={{ background: 'linear-gradient(135deg, #5B29D6 0%, #6A35E1 50%, #713BE8 100%)' }}
-        className="text-white rounded-2xl sm:rounded-3xl px-4 py-3.5 sm:px-6 sm:py-4 shadow-lg border border-[#6A35E1]/40 relative overflow-hidden"
+        style={{ background: 'linear-gradient(135deg, #3B0C80 0%, #5B21B6 55%, #6D28D9 100%)' }}
+        className="text-white rounded-3xl px-5 py-5 sm:px-7 sm:py-6 shadow-xl shadow-purple-950/25 border border-purple-400/25 relative overflow-hidden"
       >
-        {/* Ambient glow in background */}
-        <div className="absolute top-0 right-0 w-48 h-48 bg-white/10 rounded-full blur-2xl pointer-events-none" />
+        {/* Subtle decorative light plane + warm orange ambient glow */}
+        <div className="pointer-events-none absolute -top-10 -right-10 w-44 h-44 rounded-full bg-gradient-to-br from-[#FFA234]/55 via-[#F95420]/30 to-transparent blur-2xl" />
+        <div className="pointer-events-none absolute -bottom-16 -right-4 w-56 h-56 rounded-full bg-white/[0.06] rotate-12" />
 
-        <div className="relative z-10 space-y-2.5">
-          {/* Fila superior: Saldo a la izquierda & Círculo de porcentaje a la derecha */}
-          <div className="flex items-center justify-between gap-3 sm:gap-5">
-            {/* Sección Saldo */}
-            <div className="flex-1 min-w-0">
-              <p className="text-[11.5px] sm:text-[12.5px] font-semibold text-purple-100 tracking-wide uppercase">Saldo disponible</p>
+        <div className="relative z-10 flex items-center justify-between gap-4 sm:gap-6 min-w-0">
+          {/* Columna izquierda: Saldo disponible, barra y resumen */}
+          <div className="flex-1 min-w-0 space-y-2.5">
+            <p className="text-xs sm:text-sm font-medium text-purple-100/90 leading-none">
+              Saldo disponible
+            </p>
 
-              <div className="flex items-center gap-2 sm:gap-2.5 mt-1 flex-wrap sm:flex-nowrap">
-                <h2 className={`text-[25px] xs:text-[31px] sm:text-[31px] lg:text-[38px] font-black font-outfit tracking-tight leading-none break-words ${
-                  availableBalance < 0 ? 'text-amber-200' : 'text-white'
-                }`}>
-                  {isBalanceHidden
-                    ? '$ ••••••'
-                    : `${availableBalance < 0 ? '- ' : ''}$ ${Math.abs(availableBalance).toLocaleString('es-AR', { maximumFractionDigits: 2 })}`}
-                </h2>
-                <button
-                  type="button"
-                  onClick={toggleHideBalance}
-                  className="text-purple-200 hover:text-white transition-colors cursor-pointer p-0.5 shrink-0"
-                  title={isBalanceHidden ? "Mostrar saldo" : "Ocultar saldo"}
-                >
-                  {isBalanceHidden ? <EyeOff className="w-4 h-4 sm:w-4.5 sm:h-4.5" /> : <Eye className="w-4 h-4 sm:w-4.5 sm:h-4.5" />}
-                </button>
-              </div>
-
-              {/* Resumen en vivo de movimientos que forman el saldo */}
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-[10.5px] sm:text-[11.5px] font-semibold text-purple-100/95">
-                {walletsInitialBalance > 0 && (
-                  <span>
-                    Cuentas:{' '}
-                    <strong className="text-white">
-                      {isBalanceHidden ? '$ •••' : `$ ${walletsInitialBalance.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`}
-                    </strong>
-                  </span>
-                )}
-                <span>
-                  Ingresos:{' '}
-                  <strong className="text-emerald-300">
-                    {isBalanceHidden ? '$ •••' : `+$ ${totalIncome.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`}
-                  </strong>
-                </span>
-                <span>
-                  Gastos:{' '}
-                  <strong className="text-orange-200">
-                    {isBalanceHidden ? '$ •••' : `-$ ${totalExpenses.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`}
-                  </strong>
-                </span>
-              </div>
+            <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+              <h2 className={`text-[28px] xs:text-[32px] sm:text-[38px] lg:text-[42px] font-black font-outfit tracking-tight leading-none tabular-nums break-words ${
+                availableBalance < 0 ? 'text-amber-200' : 'text-white'
+              }`}>
+                {isBalanceHidden
+                  ? '$ ••••••'
+                  : `${availableBalance < 0 ? '- ' : ''}$ ${Math.abs(availableBalance).toLocaleString('es-AR', { maximumFractionDigits: 2 })}`}
+              </h2>
+              <button
+                type="button"
+                onClick={toggleHideBalance}
+                className="text-purple-100/80 hover:text-white transition-colors cursor-pointer p-1 shrink-0"
+                title={isBalanceHidden ? 'Mostrar saldo' : 'Ocultar saldo'}
+                aria-label={isBalanceHidden ? 'Mostrar saldo' : 'Ocultar saldo'}
+              >
+                {isBalanceHidden ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+              </button>
             </div>
 
-            {/* Círculo de porcentaje compacto */}
-            <div className="relative flex-shrink-0 w-16 h-16 xs:w-18 xs:h-18 sm:w-20 sm:h-20 md:w-22 md:h-22 flex items-center justify-center">
-              <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
-                <circle
-                  cx="50"
-                  cy="50"
-                  r={ringRadius}
-                  fill="none"
-                  stroke="rgba(255, 255, 255, 0.16)"
-                  strokeWidth="4"
-                />
-                <circle
-                  cx="50"
-                  cy="50"
-                  r={ringRadius}
-                  fill="none"
-                  stroke="#F95420"
-                  strokeWidth="4"
-                  strokeLinecap="round"
-                  strokeDasharray={ringCircumference}
-                  strokeDashoffset={ringDashOffset}
-                  className="transition-all duration-1000 ease-out"
-                />
-              </svg>
-              <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-1 text-center">
-                <span className="text-sm xs:text-base sm:text-lg lg:text-xl font-black text-white leading-none tracking-tight">
-                  {budgetUsedPercent}%
-                </span>
-                <span className="text-[7px] xs:text-[8px] sm:text-[9px] text-purple-100 font-medium leading-tight mt-0.5">
-                  usado
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Barra de progreso y presupuesto mensual compacto */}
-          <div className="pt-0.5">
-            <div className="h-1 rounded-full bg-white/20 overflow-hidden mb-1.5 w-full max-w-sm sm:max-w-md shadow-inner">
+            {/* Barra de progreso del presupuesto mensual */}
+            <div className="h-2 rounded-full bg-white/20 overflow-hidden w-full max-w-md shadow-inner">
               <div
-                className="h-full rounded-full transition-all duration-700 bg-gradient-to-r from-orange-400 to-[#F95420]"
-                style={{ width: `${budgetUsedPercent}%` }}
+                className="h-full rounded-full transition-all duration-700 bg-gradient-to-r from-[#FFA234] to-[#F95420]"
+                style={{ width: `${Math.min(100, Math.max(0, budgetUsedPercent))}%` }}
               />
             </div>
 
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-1.5 text-xs text-purple-100 font-medium flex-wrap">
-                <span>Presupuesto mensual:</span>
-                <span className="font-bold text-white">
-                  {isBalanceHidden ? '$ ••••••' : `$ ${generalBudget.toLocaleString('es-AR')}`}
+            {/* Resumen compacto de ingresos y gastos */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] sm:text-xs font-medium text-purple-100/95">
+              {walletsInitialBalance > 0 && (
+                <span>
+                  Cuentas:{' '}
+                  <strong className="font-bold text-white tabular-nums">
+                    {isBalanceHidden ? '$ •••' : `$ ${walletsInitialBalance.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`}
+                  </strong>
                 </span>
-                {onOpenBudgetModal && (
-                  <button
-                    type="button"
-                    onClick={onOpenBudgetModal}
-                    className="text-purple-200 hover:text-white transition-colors p-0.5 cursor-pointer ml-0.5"
-                    title="Configurar presupuesto mensual"
-                  >
-                    <Pencil className="w-3 h-3 stroke-[2.5]" />
-                  </button>
-                )}
-              </div>
+              )}
+              <span>
+                Ingresos:{' '}
+                <strong className="font-bold text-white tabular-nums">
+                  {isBalanceHidden ? '$ •••' : `+$ ${totalIncome.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`}
+                </strong>
+              </span>
+              <span>
+                Gastos:{' '}
+                <strong className="font-bold text-white tabular-nums">
+                  {isBalanceHidden ? '$ •••' : `$ ${totalExpenses.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`}
+                </strong>
+              </span>
+            </div>
+          </div>
 
-              {!isDemoMode && (
+          {/* Separador vertical */}
+          <div className="hidden min-[380px]:block w-px self-stretch my-1 bg-white/25 shrink-0" aria-hidden="true" />
+
+          {/* Columna derecha: Círculo de porcentaje usado */}
+          <div className="relative flex-shrink-0 w-18 h-18 xs:w-20 xs:h-20 sm:w-24 sm:h-24 flex items-center justify-center">
+            <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
+              <circle
+                cx="50"
+                cy="50"
+                r={ringRadius}
+                fill="none"
+                stroke="rgba(255, 255, 255, 0.28)"
+                strokeWidth="7"
+              />
+              <circle
+                cx="50"
+                cy="50"
+                r={ringRadius}
+                fill="none"
+                stroke="#FFA234"
+                strokeWidth="7"
+                strokeLinecap="round"
+                strokeDasharray={ringCircumference}
+                strokeDashoffset={ringDashOffset}
+                strokeOpacity={budgetUsedPercent > 0 ? 1 : 0}
+                className="transition-all duration-1000 ease-out"
+              />
+            </svg>
+            <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-1 text-center">
+              <span className="text-base xs:text-lg sm:text-2xl font-black text-white leading-none tracking-tight tabular-nums">
+                {budgetUsedPercent}%
+              </span>
+              <span className="text-[9px] sm:text-[11px] text-purple-100 font-medium leading-tight mt-0.5">
+                usado
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Dos tarjetas compactas: Podés gastar hoy & Presupuesto mensual */}
+      <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2.5 sm:gap-3.5 min-w-0">
+        {/* Card 1: Podés gastar hoy */}
+        <button
+          type="button"
+          onClick={() => setIsSafeSpendModalOpen(true)}
+          className={`w-full min-w-0 text-left rounded-2xl sm:rounded-3xl p-3 sm:p-4 bg-white dark:bg-[#190731] border transition-all shadow-2xs hover:shadow-sm cursor-pointer flex items-center gap-2.5 sm:gap-3.5 ${
+            safeToSpend.isOvercommitted
+              ? 'border-rose-200 dark:border-rose-500/40 hover:border-rose-300'
+              : 'border-[#E5DCFA] dark:border-purple-900/50 hover:border-[#C9B6F5]'
+          }`}
+          title="Ver detalle de cuánto podés gastar hoy"
+        >
+          <div className={`w-9 h-9 sm:w-11 sm:h-11 rounded-full flex items-center justify-center shrink-0 shadow-xs ${
+            safeToSpend.isOvercommitted
+              ? 'bg-rose-500 text-white'
+              : 'bg-gradient-to-br from-[#7C3AED] to-[#5B21B6] text-white'
+          }`}>
+            <Clock className="w-4.5 h-4.5 sm:w-5.5 sm:h-5.5 stroke-[2.4]" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] sm:text-xs font-medium text-[#524572] dark:text-purple-200/80 truncate leading-tight">
+              Podés gastar hoy
+            </p>
+            <div className="flex items-baseline gap-1 mt-0.5 flex-wrap">
+              <span className={`text-sm xs:text-base sm:text-xl font-black tracking-tight tabular-nums leading-tight ${
+                safeToSpend.isOvercommitted
+                  ? 'text-rose-600 dark:text-rose-300'
+                  : 'text-[#1E0B4B] dark:text-white'
+              }`}>
+                {isBalanceHidden
+                  ? '$ •••••'
+                  : `$ ${safeToSpend.dailySafeSpend.toLocaleString('es-AR')}`}
+              </span>
+              <span className="text-[10.5px] sm:text-xs font-semibold text-[#524572] dark:text-purple-200/70">
+                / día
+              </span>
+            </div>
+            {safeToSpend.isOvercommitted && !isBalanceHidden && (
+              <p className="text-[10px] font-bold text-rose-600 dark:text-rose-300 truncate mt-0.5">
+                Faltan $ {safeToSpend.shortfallAmount.toLocaleString('es-AR')}
+              </p>
+            )}
+          </div>
+        </button>
+
+        {/* Card 2: Presupuesto mensual */}
+        <div
+          onClick={() => onOpenBudgetModal?.()}
+          className={`w-full min-w-0 text-left rounded-2xl sm:rounded-3xl p-3 sm:p-4 bg-white dark:bg-[#190731] border border-[#E5DCFA] dark:border-purple-900/50 hover:border-[#C9B6F5] transition-all shadow-2xs hover:shadow-sm flex items-center gap-2.5 sm:gap-3.5 ${
+            onOpenBudgetModal ? 'cursor-pointer' : ''
+          }`}
+          title="Configurar presupuesto mensual"
+        >
+          <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-[#F3EEFF] dark:bg-purple-950/70 text-[#6A35E1] dark:text-purple-300 flex items-center justify-center shrink-0">
+            <CreditCard className="w-5 h-5 sm:w-5.5 sm:h-5.5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] sm:text-xs font-medium text-[#524572] dark:text-purple-200/80 truncate leading-tight">
+              Presupuesto mensual
+            </p>
+            <div className="flex items-center justify-between gap-1.5 mt-0.5 min-w-0">
+              <span className="text-sm xs:text-base sm:text-xl font-black text-[#1E0B4B] dark:text-white tracking-tight tabular-nums leading-tight truncate">
+                {isBalanceHidden
+                  ? '$ ••••••'
+                  : `$ ${generalBudget.toLocaleString('es-AR')}`}
+              </span>
+              {onOpenBudgetModal && (
                 <button
                   type="button"
-                  onClick={() => onOpenIncomeModal ? onOpenIncomeModal() : onOpenTransactionModal('ingreso')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer border border-white/20"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenBudgetModal();
+                  }}
+                  className="p-1 rounded-lg text-[#6A35E1] dark:text-purple-300 hover:bg-[#F3EEFF] dark:hover:bg-purple-900/50 transition-colors cursor-pointer shrink-0"
+                  title="Editar presupuesto mensual"
+                  aria-label="Editar presupuesto mensual"
                 >
-                  <Plus className="w-3 h-3" />
-                  <span>Registrar ingreso</span>
+                  <Pencil className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.2]" />
                 </button>
               )}
             </div>
@@ -888,7 +1011,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
             <button
               type="button"
               onClick={() => onOpenIncomeModal ? onOpenIncomeModal() : onOpenTransactionModal('ingreso')}
@@ -929,176 +1052,99 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       )}
 
       {/* ═══════════════════════════════════════════════════════════════════ */}
-      {/* 4. 2 CARDS ROW (LÍMITE DIARIO RESTANTE & ALERTA DE PRESUPUESTO)     */}
+      {/* 4. ALERTAS CONDICIONALES (PROACTIVAS & PRESUPUESTO)                 */}
       {/* ═══════════════════════════════════════════════════════════════════ */}
-      <div className="grid grid-cols-2 gap-2 sm:gap-3">
-        {/* Card 1: Límite de gasto diario restante */}
-        <div
-          style={{ background: 'linear-gradient(135deg, #5B29D6 0%, #6A35E1 50%, #713BE8 100%)' }}
-          className="text-white rounded-2xl sm:rounded-3xl px-3 py-2.5 sm:px-4 sm:py-3 shadow-lg border border-[#6A35E1]/40 flex flex-col justify-between"
-        >
-          <div>
-            <div className="flex items-center gap-1.5 sm:gap-2 mb-1.5">
-              <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-white/10 border border-white/10 flex items-center justify-center text-xs flex-shrink-0 shadow-2xs">
-                💳
+      {(() => {
+        const topAlertCat = budgetAlertCategories[0];
+        const hasBudgetAlerts = budgetAlertCategories.length > 0 && Boolean(topAlertCat);
+        const hasExceeded = budgetAlertCategories.some(c => c.status === 'exceeded');
+        const hasProactive = proactiveAlerts.length > 0;
+
+        if (!hasBudgetAlerts && !hasProactive) {
+          return (
+            <div className="bg-white/80 rounded-2xl px-3.5 py-2 border border-[#E9E4F2] flex items-center justify-between gap-2 shadow-2xs">
+              <div className="flex items-center gap-2 text-xs text-emerald-700 font-semibold min-w-0">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span className="truncate">Presupuestos al día · Todo bajo control</span>
               </div>
-              <span className="text-[11px] sm:text-xs font-semibold text-purple-100 leading-snug">
-                Límite diario restante
-              </span>
+              {onOpenBudgetModal && (
+                <button
+                  type="button"
+                  onClick={onOpenBudgetModal}
+                  className="text-[11px] font-bold text-[#6A35E1] hover:underline shrink-0 cursor-pointer"
+                >
+                  Ajustar
+                </button>
+              )}
             </div>
+          );
+        }
 
-            <p className="text-[15px] xs:text-[17px] sm:text-[19px] lg:text-[21px] font-black text-white tracking-tight mt-1 tabular-nums truncate leading-tight">
-              {isBalanceHidden ? "$ •••••" : `$ ${dailyBudgetRemaining.toLocaleString('es-AR')}`}
-            </p>
-            <p className="text-[10px] sm:text-[11px] text-purple-200/90 font-medium mt-0.5 truncate leading-snug">
-              {dailyLimit > 0
-                ? `de ${isBalanceHidden ? '$ •••••' : `$ ${dailyLimit.toLocaleString('es-AR')}`}`
-                : (isDemoMode ? 'de $ 26.000' : 'Sin límite')}
-            </p>
-          </div>
-
-          <div className="mt-2 pt-1.5 border-t border-white/15">
-            {/* Barra afinada con Verde de progreso (#20D878) */}
-            <div className="h-1 rounded-full bg-white/20 overflow-hidden my-1 w-full shadow-inner">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-[#20D878] to-[#16B563] transition-all duration-700"
-                style={{ width: `${dailyAvailablePercent}%` }}
-              />
-            </div>
-            <p className="text-[10px] sm:text-[11px] font-bold text-[#20D878] leading-snug">
-              {dailyAvailablePercent}% disponible
-            </p>
-          </div>
-        </div>
-
-        {/* Card 2: Alerta de Categorías de Presupuesto (Exclusivo para Alertas) */}
-        <div
-          style={{ background: 'linear-gradient(135deg, #5B29D6 0%, #6A35E1 50%, #713BE8 100%)' }}
-          onClick={() => {
-            if (budgetAlertCategories.length > 0) {
-              setIsAlertsModalOpen(true);
-            }
-          }}
-          className={`text-white rounded-2xl sm:rounded-3xl px-3 py-2.5 sm:px-4 sm:py-3 shadow-lg border border-[#6A35E1]/40 flex flex-col justify-between ${
-            budgetAlertCategories.length > 0 ? 'cursor-pointer hover:brightness-105 transition-all' : ''
-          }`}
-        >
-          {(() => {
-            const topAlertCat = budgetAlertCategories[0];
-            const hasAlerts = budgetAlertCategories.length > 0;
-            const hasExceeded = budgetAlertCategories.some(c => c.status === 'exceeded');
-
-            return (
-              <>
-                <div>
-                  <div className="flex items-center gap-1.5 sm:gap-2 mb-1.5">
-                    <div className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center text-xs flex-shrink-0 shadow-2xs border ${
-                      hasAlerts
-                        ? 'bg-amber-500/20 border-amber-400/30 text-amber-300'
-                        : 'bg-[#20D878]/20 border-[#20D878]/30 text-[#20D878]'
-                    }`}>
-                      {hasAlerts ? (
-                        <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />
-                      ) : (
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[#20D878]" />
-                      )}
-                    </div>
-                    <span className="text-[11px] sm:text-xs font-semibold text-purple-100 leading-snug">
-                      Alerta presupuesto
-                    </span>
-                  </div>
-
-                  <p className="text-[15px] xs:text-[17px] sm:text-[19px] lg:text-[21px] font-black text-white tracking-tight mt-1 tabular-nums truncate leading-tight">
-                    {hasAlerts
-                      ? `${budgetAlertCategories.length} en alerta`
-                      : '0 en alerta'}
-                  </p>
-                  <p className="text-[10px] sm:text-[11px] text-purple-200/90 font-medium mt-0.5 truncate leading-snug">
-                    {hasAlerts && topAlertCat
-                      ? `${topAlertCat.name} · ${topAlertCat.pct}%${budgetAlertCategories.length > 1 ? ` (+${budgetAlertCategories.length - 1})` : ''}`
-                      : 'Todo bajo control'}
-                  </p>
+        return (
+          <div className="space-y-2 min-w-0">
+            {hasBudgetAlerts && topAlertCat && (
+              <button
+                type="button"
+                onClick={() => setIsAlertsModalOpen(true)}
+                className={`w-full text-left px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-2.5 text-xs transition-colors cursor-pointer shadow-2xs min-w-0 ${
+                  hasExceeded
+                    ? 'bg-rose-50 hover:bg-rose-100/80 border-rose-200 text-rose-900'
+                    : 'bg-amber-50 hover:bg-amber-100/80 border-amber-200 text-amber-950'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertTriangle
+                    className={`w-4 h-4 shrink-0 ${hasExceeded ? 'text-rose-600' : 'text-amber-600'}`}
+                  />
+                  <span className="font-extrabold truncate">
+                    {hasExceeded ? 'Superó límite: ' : 'Cerca del límite: '}
+                    {topAlertCat.name} ({topAlertCat.pct}%)
+                    {budgetAlertCategories.length > 1 ? ` · +${budgetAlertCategories.length - 1} más` : ''}
+                  </span>
                 </div>
+                <span className="inline-flex items-center gap-0.5 text-[11px] font-bold shrink-0 opacity-85">
+                  <span>Ver detalle</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </span>
+              </button>
+            )}
 
-                <div className="mt-2 pt-1.5 border-t border-white/15">
-                  <div className="h-1 rounded-full bg-white/20 overflow-hidden my-1 w-full shadow-inner">
-                    <div
-                      className={`h-full rounded-full transition-all duration-700 ${
-                        hasAlerts && topAlertCat
-                          ? (topAlertCat.status === 'exceeded'
-                              ? 'bg-gradient-to-r from-rose-500 to-red-600'
-                              : 'bg-gradient-to-r from-amber-400 to-[#F95420]')
-                          : 'bg-gradient-to-r from-[#20D878] to-[#16B563]'
-                      }`}
-                      style={{ width: `${hasAlerts && topAlertCat ? Math.min(100, topAlertCat.pct) : 100}%` }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between text-[10px] sm:text-[11px] leading-snug">
-                    {hasAlerts ? (
-                      <>
-                        <p className={`font-bold truncate ${hasExceeded ? 'text-rose-200' : 'text-amber-300'}`}>
-                          {hasExceeded ? 'Superó límite' : 'Cerca del límite'}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setIsAlertsModalOpen(true);
-                          }}
-                          className="text-[10px] sm:text-[11px] font-bold text-purple-100 hover:text-white transition-colors cursor-pointer flex items-center gap-0.5 shrink-0 ml-1"
-                        >
-                          <span>Ver detalle</span>
-                          <ChevronRight className="w-2.5 h-2.5" />
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <p className="font-bold text-[#20D878] flex items-center gap-1 truncate">
-                          <CheckCircle2 className="w-3 h-3 shrink-0" />
-                          <span className="truncate">Al día</span>
-                        </p>
-                        {onOpenBudgetModal && (
-                          <button
-                            type="button"
-                            onClick={onOpenBudgetModal}
-                            className="text-[10px] sm:text-[11px] text-purple-200 hover:text-white font-medium cursor-pointer shrink-0 ml-1"
-                          >
-                            Ajustar
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </div>
+            {hasProactive && (
+              <button
+                type="button"
+                onClick={() => (onOpenCashFlowTab ? onOpenCashFlowTab('alerts') : setIsCashFlowModalOpen(true))}
+                className={`w-full text-left px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-2.5 text-xs transition-colors cursor-pointer shadow-2xs min-w-0 ${
+                  proactiveAlerts[0].severity === 'critical'
+                    ? 'bg-rose-50/90 hover:bg-rose-100/80 border-rose-200 text-rose-900'
+                    : 'bg-amber-50/90 hover:bg-amber-100/80 border-amber-200 text-amber-950'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <BellRing className={`w-4 h-4 shrink-0 ${proactiveAlerts[0].severity === 'critical' ? 'text-rose-600' : 'text-amber-600'}`} />
+                  <span className="font-bold truncate">{proactiveAlerts[0].title}</span>
+                  <span className="hidden sm:inline text-[11px] opacity-80 truncate">· {proactiveAlerts[0].body}</span>
                 </div>
-              </>
-            );
-          })()}
-        </div>
-      </div>
+                <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-75" />
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
       {/* ═══════════════════════════════════════════════════════════════════ */}
       {/* 5. ACCIONES RÁPIDAS (ALTURA REDUCIDA)                               */}
       {/* ═══════════════════════════════════════════════════════════════════ */}
-      <div className="bg-[#FFFFFF] rounded-2xl sm:rounded-3xl px-3.5 py-2.5 sm:px-4.5 sm:py-3 border border-[#E9E4F2] shadow-xs transition-all">
-        <h4 className="text-[10px] sm:text-[11px] font-black text-[#29344D] uppercase tracking-wider mb-2">
-          Acciones rápidas
-        </h4>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5">
-          {/* Card 1: Cuentas y saldos */}
+      <div className="space-y-2 min-w-0">
+        <div className="grid grid-cols-4 gap-2 sm:gap-3 min-w-0">
+          {/* Card 1: Cuentas y tarjetas */}
           <button
             type="button"
             onClick={() => onNavigateTab?.('wallets')}
-            className="bg-[#F7F3FC] hover:bg-[#EFE8FA] border border-[#E9E4F2] rounded-xl sm:rounded-2xl p-2 sm:p-2.5 flex flex-col justify-between h-12 sm:h-[52px] transition-all cursor-pointer group text-left"
+            className="bg-[#F6F3FF] hover:bg-[#EDE6FF] dark:bg-[#190731] dark:hover:bg-[#230b42] border border-[#EAE2FC] dark:border-purple-900/50 rounded-2xl sm:rounded-3xl px-1.5 py-3 sm:px-3 sm:py-4 flex flex-col items-center justify-center text-center gap-1.5 sm:gap-2 min-w-0 w-full h-full transition-all cursor-pointer active:scale-[0.97] group"
           >
-            <div className="flex items-center justify-between w-full">
-              <div className="w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-md sm:rounded-lg bg-white/90 text-[#6A35E1] flex items-center justify-center shadow-2xs">
-                <Wallet className="w-3 h-3" />
-              </div>
-              <ChevronRight className="w-2.5 h-2.5 text-[#6A35E1] group-hover:translate-x-0.5 transition-transform" />
-            </div>
-            <span className="text-[10.5px] sm:text-[11.5px] font-bold text-[#29344D] leading-tight truncate">
-              Cuentas y saldos
+            <Wallet className="w-5 h-5 sm:w-6 sm:h-6 text-[#6D28D9] dark:text-purple-300 fill-[#6D28D9]/15 shrink-0 transition-transform group-hover:scale-105" />
+            <span className="text-[10.5px] sm:text-xs font-semibold text-[#1E0B4B] dark:text-purple-100 leading-tight break-words">
+              Cuentas y tarjetas
             </span>
           </button>
 
@@ -1106,15 +1152,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           <button
             type="button"
             onClick={() => onNavigateTab?.('installments')}
-            className="bg-[#FFF1F5] hover:bg-[#FFE4ED] border border-[#FCDCE7] rounded-xl sm:rounded-2xl p-2 sm:p-2.5 flex flex-col justify-between h-12 sm:h-[52px] transition-all cursor-pointer group text-left"
+            className="bg-[#F6F3FF] hover:bg-[#EDE6FF] dark:bg-[#190731] dark:hover:bg-[#230b42] border border-[#EAE2FC] dark:border-purple-900/50 rounded-2xl sm:rounded-3xl px-1.5 py-3 sm:px-3 sm:py-4 flex flex-col items-center justify-center text-center gap-1.5 sm:gap-2 min-w-0 w-full h-full transition-all cursor-pointer active:scale-[0.97] group"
           >
-            <div className="flex items-center justify-between w-full">
-              <div className="w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-md sm:rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center shadow-2xs">
-                <CreditCard className="w-3 h-3" />
-              </div>
-              <ChevronRight className="w-2.5 h-2.5 text-rose-500 group-hover:translate-x-0.5 transition-transform" />
-            </div>
-            <span className="text-[10.5px] sm:text-[11.5px] font-bold text-[#29344D] leading-tight truncate">
+            <Calendar className="w-5 h-5 sm:w-6 sm:h-6 text-[#6D28D9] dark:text-purple-300 stroke-[2.2] shrink-0 transition-transform group-hover:scale-105" />
+            <span className="text-[10.5px] sm:text-xs font-semibold text-[#1E0B4B] dark:text-purple-100 leading-tight break-words">
               Cuotas
             </span>
           </button>
@@ -1129,15 +1170,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 onNavigateTab?.('transactions');
               }
             }}
-            className="bg-[#F0F7FC] hover:bg-[#E2F0F9] border border-[#D9EAF7] rounded-xl sm:rounded-2xl p-2 sm:p-2.5 flex flex-col justify-between h-12 sm:h-[52px] transition-all cursor-pointer group text-left"
+            className="bg-[#F6F3FF] hover:bg-[#EDE6FF] dark:bg-[#190731] dark:hover:bg-[#230b42] border border-[#EAE2FC] dark:border-purple-900/50 rounded-2xl sm:rounded-3xl px-1.5 py-3 sm:px-3 sm:py-4 flex flex-col items-center justify-center text-center gap-1.5 sm:gap-2 min-w-0 w-full h-full transition-all cursor-pointer active:scale-[0.97] group"
           >
-            <div className="flex items-center justify-between w-full">
-              <div className="w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-md sm:rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center shadow-2xs">
-                <FileUp className="w-3 h-3" />
-              </div>
-              <ChevronRight className="w-2.5 h-2.5 text-blue-500 group-hover:translate-x-0.5 transition-transform" />
-            </div>
-            <span className="text-[10.5px] sm:text-[11.5px] font-bold text-[#29344D] leading-tight truncate">
+            <FileText className="w-5 h-5 sm:w-6 sm:h-6 text-[#6D28D9] dark:text-purple-300 fill-[#6D28D9]/15 shrink-0 transition-transform group-hover:scale-105" />
+            <span className="text-[10.5px] sm:text-xs font-semibold text-[#1E0B4B] dark:text-purple-100 leading-tight break-words">
               Importar resumen
             </span>
           </button>
@@ -1146,15 +1182,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           <button
             type="button"
             onClick={() => onNavigateTab?.('goals')}
-            className="bg-[#FFF8E8] hover:bg-[#FFF2D4] border border-[#FBEEC9] rounded-xl sm:rounded-2xl p-2 sm:p-2.5 flex flex-col justify-between h-12 sm:h-[52px] transition-all cursor-pointer group text-left"
+            className="bg-[#F6F3FF] hover:bg-[#EDE6FF] dark:bg-[#190731] dark:hover:bg-[#230b42] border border-[#EAE2FC] dark:border-purple-900/50 rounded-2xl sm:rounded-3xl px-1.5 py-3 sm:px-3 sm:py-4 flex flex-col items-center justify-center text-center gap-1.5 sm:gap-2 min-w-0 w-full h-full transition-all cursor-pointer active:scale-[0.97] group"
           >
-            <div className="flex items-center justify-between w-full">
-              <div className="w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-md sm:rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shadow-2xs">
-                <Target className="w-3 h-3" />
-              </div>
-              <ChevronRight className="w-2.5 h-2.5 text-amber-500 group-hover:translate-x-0.5 transition-transform" />
-            </div>
-            <span className="text-[10.5px] sm:text-[11.5px] font-bold text-[#29344D] leading-tight truncate">
+            <Star className="w-5 h-5 sm:w-6 sm:h-6 text-[#6D28D9] dark:text-purple-300 fill-[#6D28D9] shrink-0 transition-transform group-hover:scale-105" />
+            <span className="text-[10.5px] sm:text-xs font-semibold text-[#1E0B4B] dark:text-purple-100 leading-tight break-words">
               Metas
             </span>
           </button>
@@ -1522,6 +1553,154 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         onOpenBudgetModal={onOpenBudgetModal}
         onNavigateTab={onNavigateTab}
       />
+
+      {/* Modal de Detalle "Podés gastar hoy" */}
+      {isSafeSpendModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg overflow-hidden border border-[#E9E4F2] text-slate-800 my-auto">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="font-black text-base text-[#29344D]">Podés gastar hoy</h3>
+                <p className="text-xs text-[#7C8498] mt-0.5">
+                  Margen diario real descontando vencimientos y cuotas hasta tu próximo cobro
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSafeSpendModalOpen(false)}
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+              {/* Fórmula visual limpia */}
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80">
+                  <span className="text-[11px] text-slate-500 block">Saldo disponible hoy</span>
+                  <span className="text-sm font-black text-slate-900 tabular-nums">
+                    {safeToSpend.currentBalance < 0 ? '- ' : ''}$ {Math.abs(safeToSpend.currentBalance).toLocaleString('es-AR')}
+                  </span>
+                </div>
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80">
+                  <span className="text-[11px] text-slate-500 block">Compromisos hasta {safeToSpend.nextPaydayLabel}</span>
+                  <span className="text-sm font-black text-rose-600 tabular-nums">
+                    − $ {safeToSpend.committedTotal.toLocaleString('es-AR')}
+                  </span>
+                </div>
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80">
+                  <span className="text-[11px] text-slate-500 block">Libre antes de cobrar</span>
+                  <span className={`text-sm font-black tabular-nums ${safeToSpend.freeAvailable < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                    {safeToSpend.freeAvailable < 0 ? '- ' : ''}$ {Math.abs(safeToSpend.freeAvailable).toLocaleString('es-AR')}
+                  </span>
+                </div>
+                <div className="p-3 rounded-2xl bg-[#F7F3FC] border border-[#E9E4F2]">
+                  <span className="text-[11px] text-[#6A35E1] font-semibold block">
+                    Disponible por día ({safeToSpend.daysUntilPayday} días)
+                  </span>
+                  <span className="text-base font-black text-[#29344D] tabular-nums">
+                    $ {safeToSpend.dailySafeSpend.toLocaleString('es-AR')} / día
+                  </span>
+                </div>
+              </div>
+
+              {/* Ajuste rápido del día habitual de cobro */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-[#29344D]">Día habitual de cobro</span>
+                  <span className="text-[11px] text-[#7C8498]">
+                    {safeToSpend.isCustomPayday
+                      ? `Fijado en el día ${notifSettings.customPaydayDay}`
+                      : `Detectado automático (días ${safeToSpend.detectedPaydays.join(', ')})`}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { label: 'Automático', value: null },
+                    { label: 'Día 1', value: 1 },
+                    { label: 'Día 5', value: 5 },
+                    { label: 'Día 10', value: 10 },
+                    { label: 'Día 15', value: 15 },
+                  ].map(opt => {
+                    const active = (notifSettings.customPaydayDay ?? null) === opt.value;
+                    return (
+                      <button
+                        key={String(opt.value)}
+                        type="button"
+                        onClick={() => handleUpdatePayday(opt.value)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                          active
+                            ? 'bg-[#6A35E1] text-white'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Lista de compromisos incluidos hasta el próximo cobro */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-[#29344D]">
+                    Vencimientos y cuotas incluidos ({safeToSpend.commitmentItems.length})
+                  </span>
+                  <span className="text-[11px] text-[#7C8498] tabular-nums">
+                    Venc. $ {safeToSpend.committedVencimientos.toLocaleString('es-AR')} · Cuotas $ {safeToSpend.committedCuotas.toLocaleString('es-AR')}
+                  </span>
+                </div>
+
+                {safeToSpend.commitmentItems.length === 0 ? (
+                  <p className="text-xs text-[#7C8498] py-3 text-center border border-dashed border-slate-200 rounded-2xl">
+                    No tenés vencimientos ni cuotas pendientes antes del {safeToSpend.nextPaydayLabel}.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-2xl overflow-hidden">
+                    {safeToSpend.commitmentItems.map(item => (
+                      <div key={item.id} className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
+                        <div className="min-w-0">
+                          <p className="font-bold text-slate-800 truncate">{item.label}</p>
+                          <p className="text-[11px] text-slate-500">
+                            {item.dueDate} · {item.sourceType === 'cuota' ? 'Cuota tarjeta' : 'Vencimiento'}
+                          </p>
+                        </div>
+                        <span className="font-black text-rose-600 tabular-nums shrink-0">
+                          − $ {item.amount.toLocaleString('es-AR')}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-2">
+              {onOpenCashFlowTab && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsSafeSpendModalOpen(false);
+                    onOpenCashFlowTab('calendar');
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-[#F7F3FC] hover:bg-[#EFE8FA] text-[#6A35E1] text-xs font-bold cursor-pointer"
+                >
+                  Abrir Calendario de tensión
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsSafeSpendModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-[#29344D] hover:bg-[#1e2639] text-white text-xs font-bold cursor-pointer ml-auto"
+              >
+                Listo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );

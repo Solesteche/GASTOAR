@@ -115,6 +115,19 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
     }, 0);
   }, [localBudgets.categories, localBudgets.subcategories, categoryMap]);
 
+  // Sort categories when modal opens so categories with budget entered appear first (stable while typing)
+  const orderedCategories = useMemo(() => {
+    const keys = Object.keys(categoryMap || {});
+    return [...keys].sort((a, b) => {
+      const aSubs = (categoryMap[a] || []).reduce((s, sub) => s + (Number(budgets?.subcategories?.[sub]) || 0), 0);
+      const bSubs = (categoryMap[b] || []).reduce((s, sub) => s + (Number(budgets?.subcategories?.[sub]) || 0), 0);
+      const aHas = Math.max(Number(budgets?.categories?.[a] || 0), aSubs) > 0 ? 0 : 1;
+      const bHas = Math.max(Number(budgets?.categories?.[b] || 0), bSubs) > 0 ? 0 : 1;
+      if (aHas !== bHas) return aHas - bHas;
+      return keys.indexOf(a) - keys.indexOf(b);
+    });
+  }, [isOpen, categoryMap, budgets]);
+
   if (!isOpen) return null;
 
   const handleCategoryBudgetChange = (cat: string, val: string) => {
@@ -664,7 +677,7 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {Object.keys(categoryMap).map((cat) => {
+              {orderedCategories.map((cat) => {
                 const subs = categoryMap[cat] || [];
                 const subSum = subs.reduce((acc, s) => acc + (localBudgets.subcategories[s] || 0), 0);
                 const hasSubBudgets = subSum > 0;
@@ -727,7 +740,8 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
             </div>
 
             <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
-              {(Object.entries(categoryMap) as [string, string[]][]).map(([cat, subs]) => {
+              {orderedCategories.map((cat) => {
+                const subs = categoryMap[cat] || [];
                 if (!subs || subs.length === 0) return null;
                 const catSubSum = subs.reduce((acc, sub) => acc + (localBudgets.subcategories[sub] || 0), 0);
 

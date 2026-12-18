@@ -1,5 +1,10 @@
 import { Vencimiento } from '../types';
 import { DueAlertItem } from '../components/AlertsSection';
+import {
+  ProactiveAlertSnapshot,
+  ProactivePushAlert,
+  evaluateProactiveAlerts,
+} from '../utils/proactiveAlertsEvaluator';
 
 export interface VencimientoNotificationAlert {
   id: string;
@@ -21,11 +26,31 @@ export interface LocalNotificationSettings {
   enabled: boolean;
   sound: boolean;
   thresholdHours: number; // default 48
+  proactivePushEnabled: boolean;
+  lowBalanceThreshold: number; // default 50000 ARS
+  enableLowBalanceAlerts: boolean;
+  enableDueShortfallAlerts: boolean;
+  customPaydayDay: number | null; // optional manual payday day-of-month (1-31)
 }
 
 const STORAGE_KEY_SETTINGS = 'gastoar_vencimientos_notif_settings_v1';
 const STORAGE_KEY_LOG = 'gastoar_vencimientos_notif_log_v2';
+const STORAGE_KEY_PROACTIVE_LOG = 'gastoar_proactive_notif_log_v1';
 const STORAGE_KEY_ENABLED = 'gastoar_vencimientos_notif_v1';
+
+/**
+ * Converts a URL-safe base64 VAPID key into a Uint8Array for PushManager.subscribe
+ */
+function urlBase64ToUint8Array(base64String: string): Uint8Array {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
 
 /**
  * Audio cue using Web Audio API synthesis (cross-platform, zero asset dependency)
@@ -35,10 +60,9 @@ export function playNotificationSound(): void {
     const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
     if (!AudioContextClass) return;
     const ctx = new AudioContextClass();
-    
-    // Play a friendly, distinct two-tone alert chime (F5 -> A5)
+
     const now = ctx.currentTime;
-    
+
     const osc1 = ctx.createOscillator();
     const gain1 = ctx.createGain();
     osc1.type = 'sine';
@@ -65,24 +89,24 @@ export function playNotificationSound(): void {
   }
 }
 
-/**
- * Checks if browser Web Notifications API is supported
- */
 export function isNotificationSupported(): boolean {
   return typeof window !== 'undefined' && 'Notification' in window;
 }
 
-/**
- * Returns current permission state ('granted' | 'denied' | 'default' | 'unsupported')
- */
+export function isWebPushSupported(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    'Notification' in window &&
+    'serviceWorker' in navigator &&
+    'PushManager' in window
+  );
+}
+
 export function getNotificationPermission(): NotificationPermission | 'unsupported' {
   if (!isNotificationSupported()) return 'unsupported';
   return Notification.permission;
 }
 
-/**
- * Requests notification permission from user
- */
 export async function requestNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
   if (!isNotificationSupported()) return 'unsupported';
   try {
@@ -97,11 +121,9 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   }
 }
 
-/**
- * Gets user configuration for notification service
- */
 export function getNotificationSettings(): LocalNotificationSettings {
-  const isGranted = typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted';
+  const isGranted =
+    typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted';
   const savedEnabled = localStorage.getItem(STORAGE_KEY_ENABLED);
   const isEnabled = savedEnabled !== null ? savedEnabled === 'true' : isGranted;
 
@@ -113,6 +135,19 @@ export function getNotificationSettings(): LocalNotificationSettings {
         enabled: isEnabled,
         sound: parsed.sound ?? true,
         thresholdHours: 48,
+        proactivePushEnabled: parsed.proactivePushEnabled ?? isEnabled,
+        lowBalanceThreshold:
+          typeof parsed.lowBalanceThreshold === 'number' && parsed.lowBalanceThreshold >= 0
+            ? parsed.lowBalanceThreshold
+            : 50000,
+        enableLowBalanceAlerts: parsed.enableLowBalanceAlerts ?? true,
+        enableDueShortfallAlerts: parsed.enableDueShortfallAlerts ?? true,
+        customPaydayDay:
+          typeof parsed.customPaydayDay === 'number' &&
+          parsed.customPaydayDay >= 1 &&
+          parsed.customPaydayDay <= 31
+            ? parsed.customPaydayDay
+            : null,
       };
     }
   } catch {}
@@ -121,15 +156,23 @@ export function getNotificationSettings(): LocalNotificationSettings {
     enabled: isEnabled,
     sound: true,
     thresholdHours: 48,
+    proactivePushEnabled: isEnabled,
+    lowBalanceThreshold: 50000,
+    enableLowBalanceAlerts: true,
+    enableDueShortfallAlerts: true,
+    customPaydayDay: null,
   };
 }
 
-/**
- * Updates user configuration
- */
-export function saveNotificationSettings(settings: Partial<LocalNotificationSettings>): LocalNotificationSettings {
+export function saveNotificationSettings(
+  settings: Partial<LocalNotificationSettings>
+): LocalNotificationSettings {
   const current = getNotificationSettings();
-  const updated = { ...current, ...settings, thresholdHours: 48 };
+  const updated: LocalNotificationSettings = {
+    ...current,
+    ...settings,
+    thresholdHours: 48,
+  };
   localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(updated));
   if (settings.enabled !== undefined) {
     localStorage.setItem(STORAGE_KEY_ENABLED, String(settings.enabled));
@@ -137,9 +180,6 @@ export function saveNotificationSettings(settings: Partial<LocalNotificationSett
   return updated;
 }
 
-/**
- * Converts a day of month (dueDay) to a full ISO date string YYYY-MM-DD
- */
 export function convertDueDayToDateStr(dueDay: number, now = new Date()): string {
   const currentDay = now.getDate();
   const currentMonth = now.getMonth();
@@ -148,8 +188,7 @@ export function convertDueDayToDateStr(dueDay: number, now = new Date()): string
   let targetMonth = currentMonth;
   let targetYear = currentYear;
 
-  // If dueDay already passed more than 2 days ago in this month, project to next month
-  if (dueDay < currentDay && (currentDay - dueDay) > 2) {
+  if (dueDay < currentDay && currentDay - dueDay > 2) {
     targetMonth = currentMonth + 1;
     if (targetMonth > 11) {
       targetMonth = 0;
@@ -163,10 +202,6 @@ export function convertDueDayToDateStr(dueDay: number, now = new Date()): string
   return `${targetYear}-${pad(targetMonth + 1)}-${pad(clampedDay)}`;
 }
 
-/**
- * Precise calculation of hours remaining until due date
- * Deadline is considered 23:59:59 of the payment due date.
- */
 export function calculateHoursUntilDue(dueDateStr: string): {
   dueTimestamp: number;
   hoursRemaining: number;
@@ -179,7 +214,6 @@ export function calculateHoursUntilDue(dueDateStr: string): {
   const month = parseInt(parts[1], 10) - 1;
   const day = parseInt(parts[2], 10);
 
-  // Expiration deadline: end of the payment day (23:59:59)
   const dueDate = new Date(year, month, day, 23, 59, 59, 999);
   const now = new Date();
 
@@ -190,7 +224,6 @@ export function calculateHoursUntilDue(dueDateStr: string): {
   const dueDateOnly = new Date(year, month, day).getTime();
   const daysDiff = Math.round((dueDateOnly - todayDateOnly) / (1000 * 60 * 60 * 24));
 
-  // Under 48 hours threshold: hoursRemaining <= 48 and not expired more than 24h ago
   const isUnder48Hours = hoursRemaining <= 48 && hoursRemaining >= -24;
 
   let urgencyLevel: 'expired' | 'critical' | 'warning' | 'normal' = 'normal';
@@ -202,9 +235,10 @@ export function calculateHoursUntilDue(dueDateStr: string): {
   } else if (daysDiff === 0 || hoursRemaining <= 24) {
     urgencyLevel = 'critical';
     const hrs = Math.max(1, Math.round(hoursRemaining));
-    urgencyMessage = daysDiff === 0
-      ? `¡Vence hoy! (~${hrs} hs restantes)`
-      : `Vence en ${hrs} horas (mañana)`;
+    urgencyMessage =
+      daysDiff === 0
+        ? `¡Vence hoy! (~${hrs} hs restantes)`
+        : `Vence en ${hrs} horas (mañana)`;
   } else if (hoursRemaining <= 48) {
     urgencyLevel = 'warning';
     const hrs = Math.round(hoursRemaining);
@@ -223,10 +257,6 @@ export function calculateHoursUntilDue(dueDateStr: string): {
   };
 }
 
-/**
- * Scans both Vencimiento models and returns list of all upcoming vencimientos
- * with exact time calculations, filtering those under 48 hours.
- */
 export function analyzeVencimientos(
   vencimientos: Vencimiento[] = [],
   alertItems: DueAlertItem[] = []
@@ -238,7 +268,6 @@ export function analyzeVencimientos(
   const result: VencimientoNotificationAlert[] = [];
   const seenKeys = new Set<string>();
 
-  // 1. Process Vencimientos (from App.tsx state)
   for (const v of vencimientos) {
     if (v.isPaid) continue;
     if (!v.dueDate) continue;
@@ -264,11 +293,9 @@ export function analyzeVencimientos(
     seenKeys.add(v.title.toLowerCase().trim());
   }
 
-  // 2. Process DueAlertItem (from AlertsSection / localStorage)
   for (const a of alertItems) {
     if (a.paidThisMonth) continue;
     const normName = a.name.toLowerCase().trim();
-    // Avoid double counting if already present in vencimientos
     if (seenKeys.has(normName)) continue;
 
     const dateStr = convertDueDayToDateStr(a.dueDay);
@@ -294,7 +321,6 @@ export function analyzeVencimientos(
     seenKeys.add(normName);
   }
 
-  // Sort by hours remaining (most urgent first)
   result.sort((a, b) => a.hoursRemaining - b.hoursRemaining);
 
   const urgentUnder48Hours = result.filter(r => r.isUnder48Hours);
@@ -307,9 +333,6 @@ export function analyzeVencimientos(
   };
 }
 
-/**
- * Sends a native browser notification via Service Worker or Notification API
- */
 export async function dispatchNativeNotification(
   title: string,
   body: string,
@@ -319,18 +342,17 @@ export async function dispatchNativeNotification(
   if (!isNotificationSupported()) return false;
   if (Notification.permission !== 'granted') return false;
 
-  // Try Service Worker registration first
   try {
     if ('serviceWorker' in navigator) {
       const reg = await navigator.serviceWorker.ready;
       if (reg && reg.showNotification) {
         await reg.showNotification(title, {
           body,
-          icon: '/favicon.ico',
-          badge: '/favicon.ico',
+          icon: '/gastoar-icon-192.png',
+          badge: '/gastoar-icon-192.png',
           tag,
           renotify: true,
-          data: extraData || { url: '/#card_alerts' },
+          data: extraData || { url: '/flujo-caja' },
         } as any);
         return true;
       }
@@ -339,18 +361,15 @@ export async function dispatchNativeNotification(
     console.debug('ServiceWorker notification fallback to window.Notification:', err);
   }
 
-  // Fallback to standard window Notification
   try {
     const notif = new Notification(title, {
       body,
-      icon: '/favicon.ico',
-      badge: '/favicon.ico',
+      icon: '/gastoar-icon-192.png',
+      badge: '/gastoar-icon-192.png',
       tag,
     });
     notif.onclick = () => {
       window.focus();
-      const el = document.getElementById('vencimientos-section');
-      if (el) el.scrollIntoView({ behavior: 'smooth' });
     };
     return true;
   } catch (err) {
@@ -360,9 +379,164 @@ export async function dispatchNativeNotification(
 }
 
 /**
- * Checks for vencimientos under 48 hours and dispatches notifications
- * Deduplicates to prevent spamming the user repeatedly.
+ * Registers / retrieves browser Web Push subscription via VAPID and sends it to server.ts
  */
+export async function subscribeToProactiveWebPush(
+  ownerKey: string,
+  snapshot?: ProactiveAlertSnapshot | null
+): Promise<{ subscribed: boolean; endpoint?: string; reason?: string }> {
+  try {
+    const perm = await requestNotificationPermission();
+    if (perm !== 'granted') {
+      return { subscribed: false, reason: perm === 'denied' ? 'permission_denied' : 'permission_dismissed' };
+    }
+
+    if (!isWebPushSupported()) {
+      return { subscribed: false, reason: 'push_unsupported' };
+    }
+
+    const keyRes = await fetch('/api/push/vapid-public-key');
+    const keyData = await keyRes.json();
+    if (!keyData?.success || !keyData?.publicKey) {
+      return { subscribed: false, reason: 'vapid_unavailable' };
+    }
+
+    const registration = await navigator.serviceWorker.ready;
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(keyData.publicKey) as BufferSource,
+      });
+    }
+
+    const subJson = subscription.toJSON();
+    await fetch('/api/push/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ownerKey: ownerKey || 'usuario',
+        subscription: subJson,
+        snapshot: snapshot || null,
+      }),
+    });
+
+    return { subscribed: true, endpoint: subscription.endpoint };
+  } catch (err: any) {
+    console.warn('Web Push subscription error (using local SW fallback):', err?.message || err);
+    return { subscribed: false, reason: 'browser_push_unavailable' };
+  }
+}
+
+export async function unsubscribeFromProactiveWebPush(ownerKey: string): Promise<void> {
+  try {
+    let endpoint: string | undefined;
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = await reg?.pushManager?.getSubscription();
+      if (sub) {
+        endpoint = sub.endpoint;
+        await sub.unsubscribe().catch(() => {});
+      }
+    }
+    await fetch('/api/push/unsubscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ownerKey, endpoint }),
+    });
+  } catch (err) {
+    console.debug('Unsubscribe push error:', err);
+  }
+}
+
+export async function getActivePushEndpoint(): Promise<string | null> {
+  try {
+    if (!('serviceWorker' in navigator)) return null;
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = await reg?.pushManager?.getSubscription();
+    return sub?.endpoint || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Syncs latest user financial snapshot to server so background Web Push alerts work even when app is closed
+ */
+export async function syncProactivePushSnapshot(
+  ownerKey: string,
+  snapshot: ProactiveAlertSnapshot,
+  checkImmediate = false
+): Promise<void> {
+  try {
+    const endpoint = await getActivePushEndpoint();
+    await fetch('/api/push/sync-snapshot', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ownerKey: ownerKey || 'usuario',
+        endpoint,
+        snapshot,
+        checkImmediate,
+      }),
+    });
+  } catch (err) {
+    console.debug('Push snapshot sync skipped:', err);
+  }
+}
+
+/**
+ * Evaluates proactive cash-flow & due-shortfall alerts locally (with 12h dedup)
+ */
+export async function checkAndNotifyProactiveAlerts(
+  snapshot: ProactiveAlertSnapshot,
+  options: { force?: boolean } = {}
+): Promise<{ alerts: ProactivePushAlert[]; notificationsSent: number }> {
+  const settings = getNotificationSettings();
+  const alerts = evaluateProactiveAlerts({
+    ...snapshot,
+    lowBalanceThreshold: snapshot.lowBalanceThreshold ?? settings.lowBalanceThreshold,
+    enableLowBalanceAlerts: snapshot.enableLowBalanceAlerts ?? settings.enableLowBalanceAlerts,
+    enableDueShortfallAlerts: snapshot.enableDueShortfallAlerts ?? settings.enableDueShortfallAlerts,
+  });
+
+  if (alerts.length === 0) {
+    return { alerts: [], notificationsSent: 0 };
+  }
+
+  let log: Record<string, number> = {};
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_PROACTIVE_LOG);
+    if (raw) log = JSON.parse(raw);
+  } catch {}
+
+  const now = Date.now();
+  const TWELVE_HOURS = 12 * 60 * 60 * 1000;
+  let notificationsSent = 0;
+
+  if (settings.proactivePushEnabled && getNotificationPermission() === 'granted') {
+    for (const alert of alerts.slice(0, 3)) {
+      const lastSent = log[alert.key] || 0;
+      if (!options.force && now - lastSent < TWELVE_HOURS) continue;
+
+      const ok = await dispatchNativeNotification(alert.title, alert.body, alert.tag, {
+        url: alert.url,
+        alertType: alert.type,
+      });
+      if (ok) {
+        log[alert.key] = now;
+        notificationsSent++;
+      }
+    }
+  }
+
+  try {
+    localStorage.setItem(STORAGE_KEY_PROACTIVE_LOG, JSON.stringify(log));
+  } catch {}
+
+  return { alerts, notificationsSent };
+}
+
 export async function checkAndNotifyVencimientos(
   vencimientos: Vencimiento[],
   alertItems: DueAlertItem[] = [],
@@ -382,7 +556,6 @@ export async function checkAndNotifyVencimientos(
     return { urgentCount: 0, urgentAlerts: [], notificationsSent: 0 };
   }
 
-  // Load notification log to avoid repeating notification within 12 hours
   let log: Record<string, { lastSent: number; level: string }> = {};
   try {
     const raw = localStorage.getItem(STORAGE_KEY_LOG);
@@ -395,13 +568,8 @@ export async function checkAndNotifyVencimientos(
 
   for (const alert of urgentUnder48Hours) {
     const lastEntry = log[alert.id];
-    const hoursSinceLast = lastEntry ? (now - lastEntry.lastSent) : Infinity;
+    const hoursSinceLast = lastEntry ? now - lastEntry.lastSent : Infinity;
 
-    // Conditions to send native notification:
-    // 1) Forced check (e.g. user requested verification) OR
-    // 2) Never notified before OR
-    // 3) More than 12 hours passed OR
-    // 4) Escalated to critical (<= 24h) when previous alert was only warning (>24h)
     const shouldSend =
       options.force ||
       !lastEntry ||
@@ -413,23 +581,22 @@ export async function checkAndNotifyVencimientos(
       const title = `⚠️ Vencimiento Próximo: ${alert.title}`;
       const body = `${alert.urgencyMessage}${formattedAmount ? ` por ${formattedAmount}` : ''}. No olvides pagarlo para mantener tus finanzas al día.`;
 
-      // Dispatch native notification if permissions are active
       if (settings.enabled && Notification.permission === 'granted') {
-        const ok = await dispatchNativeNotification(title, body, `venc-${alert.id}`, { id: alert.id });
+        const ok = await dispatchNativeNotification(title, body, `venc-${alert.id}`, {
+          id: alert.id,
+          url: '/vencimientos',
+        });
         if (ok) notificationsSent++;
       }
 
-      // Play audio chime if enabled
       if (settings.sound && (options.force || notificationsSent > 0)) {
         playNotificationSound();
       }
 
-      // Trigger in-app toast / banner callback
       if (options.onInAppAlert) {
         options.onInAppAlert(alert);
       }
 
-      // Update log
       log[alert.id] = { lastSent: now, level: alert.urgencyLevel };
     }
   }
@@ -445,19 +612,29 @@ export async function checkAndNotifyVencimientos(
   };
 }
 
-/**
- * Triggers a manual test notification to verify audio and browser integration
- */
-export async function sendTestNotification(): Promise<boolean> {
+export async function sendTestNotification(ownerKey?: string): Promise<boolean> {
   const perm = await requestNotificationPermission();
   playNotificationSound();
 
-  if (perm === 'granted') {
-    return await dispatchNativeNotification(
-      '🔔 Notificación de Prueba • GastoAR',
-      '¡El servicio de alertas de vencimientos locales a 48 hs está activo y funcionando correctamente!',
-      'test-notification'
-    );
-  }
-  return false;
+  if (perm !== 'granted') return false;
+
+  // Try real server-side Web Push first so it tests background SW push pipeline
+  try {
+    const endpoint = await getActivePushEndpoint();
+    if (endpoint || ownerKey) {
+      const res = await fetch('/api/push/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ownerKey }),
+      });
+      if (res.ok) return true;
+    }
+  } catch {}
+
+  return await dispatchNativeNotification(
+    '🔔 Alertas proactivas de GastoAR activas',
+    'Te avisaremos incluso con la app cerrada si tu saldo baja de tu umbral o vence un pago sin saldo suficiente.',
+    'test-notification',
+    { url: '/flujo-caja' }
+  );
 }

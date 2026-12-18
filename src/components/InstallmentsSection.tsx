@@ -57,6 +57,7 @@ interface InstallmentsSectionProps {
   onOpenNewInstallmentModal: () => void;
   onOpenPriorInstallmentsModal?: () => void;
   onOpenCardAlerts?: () => void;
+  onOpenMyCards?: () => void;
   onEditTransaction: (tx: Transaction) => void;
   onDeleteTransaction: (id: string) => void;
   onUpdateInstallmentProgress?: (txId: string, delta: number) => void;
@@ -76,6 +77,7 @@ export const InstallmentsSection: React.FC<InstallmentsSectionProps> = ({
   onOpenImportModal,
   onOpenNewInstallmentModal,
   onOpenPriorInstallmentsModal,
+  onOpenMyCards,
   onEditTransaction,
   onDeleteTransaction,
   onUpdateInstallmentProgress,
@@ -393,21 +395,32 @@ export const InstallmentsSection: React.FC<InstallmentsSectionProps> = ({
     <div className="space-y-4 max-w-4xl mx-auto pb-16 font-sans">
       
       {/* 1. Header: Section title + Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-        <div>
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-1">
+        <div className="shrink-0">
           <p className="text-sm text-gray-400">Tarjetas & Financiación</p>
           <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Gastos en Cuotas</h1>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          {onOpenMyCards && (
+            <button
+              type="button"
+              onClick={onOpenMyCards}
+              className="px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-200 dark:border-purple-900/50 bg-white dark:bg-[#190731] hover:bg-amber-50/60 dark:hover:bg-amber-500/10 text-slate-700 dark:text-purple-100 hover:text-amber-700 transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
+              title="Gestionar tus tarjetas y medios de pago favoritos"
+            >
+              <CreditCard className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+              <span>Mis tarjetas</span>
+            </button>
+          )}
           {onOpenImportModal && (
             <button
               type="button"
               onClick={onOpenImportModal}
-              className="px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white hover:bg-purple-50/50 text-slate-700 hover:text-[#6F2EC5] transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
+              className="px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white hover:bg-purple-50/50 text-slate-700 hover:text-[#6F2EC5] transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
               title="Importar resumen de tarjeta CSV, PDF o texto"
             >
-              <Upload className="w-3.5 h-3.5 text-[#6936F5]" />
+              <Upload className="w-3.5 h-3.5 text-[#6936F5] shrink-0" />
               <span>Importar Resumen</span>
             </button>
           )}
@@ -415,19 +428,19 @@ export const InstallmentsSection: React.FC<InstallmentsSectionProps> = ({
           {onOpenPriorInstallmentsModal && (
             <button
               onClick={onOpenPriorInstallmentsModal}
-              className="px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white hover:bg-purple-50/50 text-slate-700 hover:text-[#6F2EC5] transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
+              className="px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white hover:bg-purple-50/50 text-slate-700 hover:text-[#6F2EC5] transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
               title="Cargar consumos o deudas en cuotas que compraste antes de usar la app"
             >
-              <History className="w-3.5 h-3.5 text-slate-500" />
+              <History className="w-3.5 h-3.5 text-slate-500 shrink-0" />
               <span>Cargar Cuotas Anteriores</span>
             </button>
           )}
 
           <button
             onClick={onOpenNewInstallmentModal}
-            className="px-4 py-2 rounded-xl text-xs font-bold text-white transition-all flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95 bg-[#6936F5] hover:bg-[#5b2bd9]"
+            className="px-3.5 sm:px-4 py-2 rounded-xl text-xs font-bold text-white transition-all flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95 bg-[#6936F5] hover:bg-[#5b2bd9]"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-4 h-4 shrink-0" />
             <span>Nueva Compra en Cuotas</span>
           </button>
         </div>

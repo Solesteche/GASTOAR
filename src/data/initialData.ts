@@ -9,140 +9,185 @@ export const DEFAULT_COUPLE_PROFILE: CoupleProfile = {
   defaultSplit: '50_50',
 };
 
+export const CATEGORY_CATALOG_VERSION = 2;
+
+export const makeSubFavKey = (category: string, subcategory: string): string =>
+  `${category}::${subcategory}`;
+
+export const parseSubFavKey = (key: string): { category: string; subcategory: string } | null => {
+  const idx = key.indexOf('::');
+  if (idx <= 0) return null;
+  const category = key.slice(0, idx);
+  const subcategory = key.slice(idx + 2);
+  if (!category || !subcategory) return null;
+  return { category, subcategory };
+};
+
 export const DEFAULT_CATEGORY_MAP: CategoryMap = {
-  "Alimentación & Bebidas": [
-    "Supermercado & Hipermercado",
-    "Carnicería & Granja",
-    "Verdulería & Frutería",
-    "Panadería & Facturas",
-    "Kiosco & Almacén de barrio",
-    "Delivery (PedidosYa / Rappi)",
-    "Restaurantes, Bares & Cafeterías",
-    "Heladerías & Postres"
+  "Alimentación": [
+    "Supermercado",
+    "Verdulería y Carnicería",
+    "Delivery",
+    "Salidas y Café",
+    "Kiosco y Panadería"
   ],
-  "Alquiler": [
-    "Alquiler Mensual",
-    "Cochera Alquiler",
-    "Ajuste ICL / IPC",
-    "Depósito / Renovación de Contrato"
-  ],
-  "Expensas": [
-    "Expensas Ordinarias",
-    "Expensas Extraordinarias",
-    "Expensas Cochera"
+  "Vivienda": [
+    "Alquiler",
+    "Expensas",
+    "Cochera",
+    "Mantenimiento y Limpieza"
   ],
   "Servicios": [
-    "Luz / Electricidad (Edenor, Edesur, Provincial)",
-    "Gas Natural / Garrafa (Metrogas, Naturgy)",
-    "Agua & Cloacas (AySA, Provincial)",
-    "Internet Fibra Óptica & Wi-Fi",
-    "Telefonía Celular & Planes Móviles (Personal, Claro, Movistar)",
-    "Streaming & TV por Cable",
-    "Seguridad, Alarma & Monitoreo",
-    "Artículos de Limpieza del Hogar",
-    "Mantenimiento, Ferretería & Reparaciones"
+    "Luz",
+    "Gas",
+    "Agua",
+    "Internet",
+    "Celular",
+    "Streaming y Apps"
   ],
-  "Transporte & Movilidad": [
-    "Carga Tarjeta SUBE (Colectivo, Tren, Subte)",
-    "Combustible (Nafta / GNC)",
-    "Peajes & TelePase",
-    "Estacionamiento & Cocheras",
-    "Taxi / Uber / Cabify / Didi",
-    "Seguro del Auto / Moto",
-    "Patente & VTV",
-    "Mecánico, Repuestos, Gomera & Lavadero"
+  "Transporte": [
+    "SUBE",
+    "Combustible",
+    "Uber / Taxi",
+    "Auto (Seguro, Patente, Service)"
   ],
-  "Salud": [
-    "Farmacia & Medicamentos",
-    "Prepaga / Obra Social (OSDE, Swiss Medical, Galeno)",
-    "Consultas Médicas & Especialistas",
-    "Estudios, Análisis & Odontología",
-    "Óptica & Lentes"
+  "Salud y Bienestar": [
+    "Prepaga",
+    "Farmacia",
+    "Médicos",
+    "Gimnasio",
+    "Peluquería y Estética"
   ],
-  "Cuidado Personal": [
-    "Peluquería, Barbería & Estética",
-    "Gimnasio, Club, Pádel & Deportes",
-    "Cosmética, Perfumería & Cuidado Facial",
-    "Spa, Masajes & Uñas"
+  "Ocio": [
+    "Salidas y Cine",
+    "Viajes y Escapadas",
+    "Videojuegos"
   ],
-  "Educación & Formación": [
-    "Cuotas Colegio / Jardín",
-    "Universidad & Terciario",
-    "Cursos, Talleres & Idiomas",
-    "Libros, Manuales & Fotocopias",
-    "Útiles Escolares & Librería"
+  "Compras": [
+    "Ropa y Calzado",
+    "Tecnología",
+    "Hogar y Bazar"
   ],
-  "Entretenimiento": [
-    "Salidas, Cine & Teatro",
-    "Recitales, Boliches & Fiestas",
-    "Videojuegos & Entretenimiento Digital"
-  ],
-  "Indumentaria & Calzado": [
-    "Ropa Urbana & Casual",
-    "Calzado, Zapatillas & Borcegos",
-    "Ropa Deportiva",
-    "Ropa Formal & de Trabajo",
-    "Accesorios, Carteras & Mochilas"
-  ],
-  "Mascotas": [
-    "Alimento Balanceado",
-    "Veterinario, Vacunas & Pipetas",
-    "Medicación & Estudios Mascota",
-    "Pet Shop, Juguetes & Accesorios",
-    "Peluquería Canina & Paseador"
-  ],
-  "Tecnología, Electrónica & Bazar": [
-    "Celulares, Computación & Accesorios",
-    "Electrodomésticos para el Hogar",
-    "Muebles & Decoración",
-    "Bazar, Vajilla & Cocina"
-  ],
-  "Suscripciones & Plataformas": [
-    "Netflix",
-    "Spotify",
-    "YouTube Premium",
-    "Disney+ / Star+",
-    "Amazon Prime Video",
-    "Max (HBO Max)",
-    "Apple TV+ / iCloud",
-    "ChatGPT Plus / OpenAI",
-    "Paramount+",
-    "Crunchyroll",
-    "Mercado Libre (Meli+)",
-    "PlayStation Plus / Xbox Game Pass",
-    "Google One / Drive",
-    "Otras plataformas digitales"
+  "Otros": [
+    "Regalos",
+    "Varios"
   ]
 };
 
+export const LEGACY_CATEGORY_TO_NEW: Record<string, string> = {
+  "Alimentación & Bebidas": "Alimentación",
+  "Alquiler": "Vivienda",
+  "Expensas": "Vivienda",
+  "Servicios": "Servicios",
+  "Suscripciones & Plataformas": "Servicios",
+  "Suscripciones y Plataformas": "Servicios",
+  "Suscripciones": "Servicios",
+  "Transporte & Movilidad": "Transporte",
+  "Salud": "Salud y Bienestar",
+  "Cuidado Personal": "Salud y Bienestar",
+  "Salud & Cuidado Personal": "Salud y Bienestar",
+  "Entretenimiento": "Ocio",
+  "Entretenimiento & Ocio": "Ocio",
+  "Entretenimiento, Ocio & Salidas": "Ocio",
+  "Entretenimiento, Ocio & Suscripciones": "Ocio",
+  "Indumentaria & Calzado": "Compras",
+  "Tecnología, Electrónica & Bazar": "Compras",
+  "Tecnología, Electro & Bazar": "Compras",
+  "Educación & Formación": "Otros",
+  "Mascotas": "Otros",
+};
+
+/**
+ * Migrates a legacy 13-category map to the simplified 8-category base catalog
+ * while preserving any user-created custom categories and summing merged budgets.
+ */
+export function migrateLegacyCategoryData(
+  currentMap: CategoryMap,
+  currentBudgets?: Budgets
+): { categoryMap: CategoryMap; budgets?: Budgets; didMigrate: boolean } {
+  const keys = Object.keys(currentMap || {});
+  const legacyKeys = Object.keys(LEGACY_CATEGORY_TO_NEW);
+  const hasLegacy = keys.some((k) => k in LEGACY_CATEGORY_TO_NEW && k !== LEGACY_CATEGORY_TO_NEW[k]);
+
+  if (!hasLegacy && keys.length <= 8) {
+    return { categoryMap: currentMap, budgets: currentBudgets, didMigrate: false };
+  }
+
+  const nextMap: CategoryMap = {};
+  (Object.entries(DEFAULT_CATEGORY_MAP) as [string, string[]][]).forEach(([cat, subs]) => {
+    nextMap[cat] = [...subs];
+  });
+
+  // Preserve custom user categories that are not part of the legacy defaults
+  keys.forEach((k) => {
+    if (!legacyKeys.includes(k) && !(k in nextMap)) {
+      nextMap[k] = Array.isArray(currentMap[k]) && currentMap[k].length > 0 ? [...currentMap[k]] : ['General'];
+    }
+  });
+
+  let nextBudgets = currentBudgets;
+  if (currentBudgets) {
+    const nextCatBudgets: Record<string, number> = {};
+    (Object.entries(currentBudgets.categories || {}) as [string, number][]).forEach(([cat, val]) => {
+      const amount = Number(val) || 0;
+      if (amount <= 0) return;
+      const targetCat = LEGACY_CATEGORY_TO_NEW[cat] || cat;
+      nextCatBudgets[targetCat] = (nextCatBudgets[targetCat] || 0) + amount;
+    });
+    nextBudgets = {
+      ...currentBudgets,
+      categories: nextCatBudgets,
+      updatedAt: Date.now(),
+    };
+  }
+
+  return { categoryMap: nextMap, budgets: nextBudgets, didMigrate: true };
+}
+
 export const DEFAULT_CATEGORY_COLORS: CategoryColors = {
-  "Alimentación & Bebidas": "#2563EB", // Azul
-  "Alquiler": "#9333EA", // Violeta
-  "Expensas": "#7E22CE", // Violeta oscuro
-  "Servicios": "#F95420", // Naranja marca
-  "Transporte & Movilidad": "#10B981", // Verde
-  "Salud": "#EF4444", // Rojo/Coral
-  "Cuidado Personal": "#EC4899", // Rosa
-  "Educación & Formación": "#3B82F6", // Azul claro
-  "Entretenimiento": "#D946EF", // Magenta
-  "Entretenimiento & Ocio": "#D946EF", // Magenta
-  "Entretenimiento, Ocio & Salidas": "#D946EF", // Magenta (alias)
-  "Entretenimiento, Ocio & Suscripciones": "#D946EF", // Magenta (alias)
-  "Indumentaria & Calzado": "#06B6D4", // Cyan
-  "Mascotas": "#F59E0B", // Ámbar
-  "Tecnología, Electrónica & Bazar": "#6366F1", // Índigo
-  "Tecnología, Electro & Bazar": "#6366F1", // Índigo (alias)
-  "Suscripciones & Plataformas": "#A855F7", // Violeta claro
-  "Suscripciones y Plataformas": "#A855F7", // Violeta claro (alias)
-  "Suscripciones": "#A855F7", // Alias
-  "Salud & Cuidado Personal": "#EF4444", // Legacy fallback
+  "Alimentación": "#2563EB",
+  "Vivienda": "#7C3AED",
+  "Servicios": "#F95420",
+  "Transporte": "#10B981",
+  "Salud y Bienestar": "#EF4444",
+  "Ocio": "#D946EF",
+  "Compras": "#6366F1",
+  "Otros": "#64748B",
+  // Legacy aliases kept so older transactions keep consistent colors
+  "Alimentación & Bebidas": "#2563EB",
+  "Alquiler": "#7C3AED",
+  "Expensas": "#7E22CE",
+  "Transporte & Movilidad": "#10B981",
+  "Salud": "#EF4444",
+  "Cuidado Personal": "#EC4899",
+  "Salud & Cuidado Personal": "#EF4444",
+  "Educación & Formación": "#3B82F6",
+  "Entretenimiento": "#D946EF",
+  "Entretenimiento & Ocio": "#D946EF",
+  "Entretenimiento, Ocio & Salidas": "#D946EF",
+  "Entretenimiento, Ocio & Suscripciones": "#D946EF",
+  "Indumentaria & Calzado": "#06B6D4",
+  "Mascotas": "#F59E0B",
+  "Tecnología, Electrónica & Bazar": "#6366F1",
+  "Tecnología, Electro & Bazar": "#6366F1",
+  "Suscripciones & Plataformas": "#A855F7",
+  "Suscripciones y Plataformas": "#A855F7",
+  "Suscripciones": "#A855F7",
 };
 
 export const DEFAULT_CATEGORY_BG_COLORS: Record<string, string> = {
+  "Alimentación": "#EFF6FF",
+  "Vivienda": "#F5F3FF",
+  "Servicios": "#FFF4EF",
+  "Transporte": "#ECFDF5",
+  "Salud y Bienestar": "#FEF2F2",
+  "Ocio": "#FDF4FF",
+  "Compras": "#EEF2FF",
+  "Otros": "#F1F5F9",
+  // Legacy aliases
   "Alimentación & Bebidas": "#EFF6FF",
   "Alquiler": "#FAF5FF",
   "Expensas": "#F5F3FF",
-  "Servicios": "#FFF4EF",
   "Transporte & Movilidad": "#ECFDF5",
   "Salud": "#FEF2F2",
   "Cuidado Personal": "#FDF2F8",
@@ -163,34 +208,28 @@ export const DEFAULT_CATEGORY_BG_COLORS: Record<string, string> = {
 
 export const DEFAULT_BUDGETS: Budgets = {
   categories: {
-    "Alimentación & Bebidas": 380000,
-    "Alquiler": 450000,
-    "Expensas": 85000,
-    "Servicios": 120000,
-    "Transporte & Movilidad": 85000,
-    "Salud": 65000,
-    "Cuidado Personal": 35000,
-    "Educación & Formación": 65000,
-    "Entretenimiento": 55000,
-    "Indumentaria & Calzado": 60000,
-    "Mascotas": 45000,
-    "Tecnología, Electrónica & Bazar": 40000,
-    "Suscripciones & Plataformas": 60000
+    "Alimentación": 380000,
+    "Vivienda": 535000,
+    "Servicios": 140000,
+    "Transporte": 85000,
+    "Salud y Bienestar": 100000,
+    "Ocio": 55000,
+    "Compras": 100000,
+    "Otros": 40000
   },
   subcategories: {
-    "Supermercado & Hipermercado": 230000,
-    "Carnicería & Granja": 70000,
-    "Verdulería & Frutería": 40000,
-    "Alquiler Mensual": 450000,
-    "Expensas Ordinarias": 85000,
-    "Luz (Edenor / Edesur / Provincial)": 28000,
-    "Gas Natural / Garrafa (Metrogas / Naturgy)": 16000,
-    "Internet Wi-Fi, Fibra & Cable": 32000,
-    "Carga Tarjeta SUBE (Colectivo, Tren, Subte)": 28000,
-    "Combustible (Nafta / GNC)": 50000,
-    "Farmacia & Medicamentos": 55000,
-    "Prepaga / Obra Social (OSDE, Swiss Medical, Galeno)": 85000,
-    "Alimento Balanceado": 35000
+    "Supermercado": 230000,
+    "Verdulería y Carnicería": 110000,
+    "Alquiler": 450000,
+    "Expensas": 85000,
+    "Luz": 28000,
+    "Gas": 16000,
+    "Internet": 32000,
+    "Streaming y Apps": 35000,
+    "SUBE": 28000,
+    "Combustible": 50000,
+    "Farmacia": 50000,
+    "Prepaga": 85000
   }
 };
 
@@ -208,8 +247,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Compras del mes y provisiones", 
     monto: 117717.00, 
     moneda: "ARS", 
-    categoria: "Alimentación & Bebidas", 
-    subcategoria: "Supermercado & Hipermercado",
+    categoria: "Alimentación", 
+    subcategoria: "Supermercado",
     fecha: formatDate(1),
     tipo: "pareja",
     pagadoPor: "user1",
@@ -222,8 +261,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Pan, medialunas y chipá", 
     monto: 7220.00, 
     moneda: "ARS", 
-    categoria: "Alimentación & Bebidas", 
-    subcategoria: "Panadería & Facturas",
+    categoria: "Alimentación", 
+    subcategoria: "Kiosco y Panadería",
     fecha: formatDate(2),
     tipo: "pareja",
     pagadoPor: "user2",
@@ -236,8 +275,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Reposición despensa y lácteos", 
     monto: 15520.00, 
     moneda: "ARS", 
-    categoria: "Alimentación & Bebidas", 
-    subcategoria: "Kiosco & Almacén de barrio",
+    categoria: "Alimentación", 
+    subcategoria: "Kiosco y Panadería",
     fecha: formatDate(3),
     tipo: "pareja",
     pagadoPor: "user1",
@@ -250,8 +289,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Golosinas, chicles y café al paso", 
     monto: 5000.00, 
     moneda: "ARS", 
-    categoria: "Alimentación & Bebidas", 
-    subcategoria: "Kiosco & Almacén de barrio",
+    categoria: "Alimentación", 
+    subcategoria: "Kiosco y Panadería",
     fecha: formatDate(4),
     tipo: "individual",
     pagadoPor: "user1",
@@ -263,8 +302,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Empanadas de carne y queso", 
     monto: 18260.00, 
     moneda: "ARS", 
-    categoria: "Alimentación & Bebidas", 
-    subcategoria: "Delivery (PedidosYa / Rappi)",
+    categoria: "Alimentación", 
+    subcategoria: "Delivery",
     fecha: formatDate(5),
     tipo: "pareja",
     pagadoPor: "user2",
@@ -277,8 +316,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Cochera turno médico Sanatorio", 
     monto: 7600.00, 
     moneda: "ARS", 
-    categoria: "Transporte & Movilidad", 
-    subcategoria: "Estacionamiento & Cocheras",
+    categoria: "Transporte", 
+    subcategoria: "Auto (Seguro, Patente, Service)",
     fecha: formatDate(6),
     tipo: "pareja",
     pagadoPor: "user1",
@@ -291,8 +330,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Nafta Súper tanque lleno", 
     monto: 36936.00, 
     moneda: "ARS", 
-    categoria: "Transporte & Movilidad", 
-    subcategoria: "Combustible (Nafta / GNC)",
+    categoria: "Transporte", 
+    subcategoria: "Combustible",
     fecha: formatDate(7),
     tipo: "pareja",
     pagadoPor: "user2",
@@ -305,8 +344,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Peluquería y barbería mensual", 
     monto: 16000.00, 
     moneda: "ARS", 
-    categoria: "Cuidado Personal", 
-    subcategoria: "Peluquería, Barbería & Estética",
+    categoria: "Salud y Bienestar", 
+    subcategoria: "Peluquería y Estética",
     fecha: formatDate(8),
     tipo: "individual",
     pagadoPor: "user1",
@@ -315,11 +354,11 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
   { 
     id: "9", 
     concepto: "Carnicería Res", 
-    descripcion: "Asado fin de semana, vacío y chorizos", 
+    descripcion: "Asado fin semana, vacío y chorizos", 
     monto: 45580.00, 
     moneda: "ARS", 
-    categoria: "Alimentación & Bebidas", 
-    subcategoria: "Carnicería & Granja",
+    categoria: "Alimentación", 
+    subcategoria: "Verdulería y Carnicería",
     fecha: formatDate(9),
     tipo: "pareja",
     pagadoPor: "user2",
@@ -332,8 +371,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Antibióticos y analgésicos recetados", 
     monto: 37214.00, 
     moneda: "ARS", 
-    categoria: "Salud", 
-    subcategoria: "Farmacia & Medicamentos",
+    categoria: "Salud y Bienestar", 
+    subcategoria: "Farmacia",
     fecha: formatDate(10),
     tipo: "pareja",
     pagadoPor: "user1",
@@ -346,8 +385,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Cuota mensual salud", 
     monto: 85385.00, 
     moneda: "ARS", 
-    categoria: "Salud", 
-    subcategoria: "Prepaga / Obra Social (OSDE, Swiss Medical, Galeno)",
+    categoria: "Salud y Bienestar", 
+    subcategoria: "Prepaga",
     fecha: formatDate(11),
     tipo: "pareja",
     pagadoPor: "user2",
@@ -360,8 +399,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Saldo viajes colectivo y tren", 
     monto: 8000.00, 
     moneda: "ARS", 
-    categoria: "Transporte & Movilidad", 
-    subcategoria: "Carga Tarjeta SUBE (Colectivo, Tren, Subte)",
+    categoria: "Transporte", 
+    subcategoria: "SUBE",
     fecha: formatDate(12),
     tipo: "individual",
     pagadoPor: "user1",
@@ -373,8 +412,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Pago mensual alquiler vivienda", 
     monto: 450000.00, 
     moneda: "ARS", 
-    categoria: "Alquiler", 
-    subcategoria: "Alquiler Mensual",
+    categoria: "Vivienda", 
+    subcategoria: "Alquiler",
     fecha: formatDate(5),
     tipo: "pareja",
     pagadoPor: "user1",
@@ -387,8 +426,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Expensas ordinarias del mes", 
     monto: 78500.00, 
     moneda: "ARS", 
-    categoria: "Expensas", 
-    subcategoria: "Expensas Ordinarias",
+    categoria: "Vivienda", 
+    subcategoria: "Expensas",
     fecha: formatDate(10),
     tipo: "pareja",
     pagadoPor: "user2",
@@ -402,7 +441,7 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     monto: 24600.00, 
     moneda: "ARS", 
     categoria: "Servicios", 
-    subcategoria: "Luz (Edenor / Edesur / Provincial)",
+    subcategoria: "Luz",
     fecha: formatDate(14),
     tipo: "pareja",
     pagadoPor: "user2",
@@ -415,8 +454,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Papas, cebollas, tomates, palta y lechuga", 
     monto: 19560.00, 
     moneda: "ARS", 
-    categoria: "Alimentación & Bebidas", 
-    subcategoria: "Verdulería & Frutería",
+    categoria: "Alimentación", 
+    subcategoria: "Verdulería y Carnicería",
     fecha: formatDate(16),
     tipo: "pareja",
     pagadoPor: "user1",
@@ -429,8 +468,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Televisor para el living en cuotas sin interés",
     monto: 540000.00,
     moneda: "ARS",
-    categoria: "Tecnología, Electrónica & Bazar",
-    subcategoria: "Electrodomésticos para el Hogar",
+    categoria: "Compras",
+    subcategoria: "Tecnología",
     fecha: formatDate(45),
     tipo: "pareja",
     pagadoPor: "user1",
@@ -449,8 +488,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Equipamiento para la cocina en 12 cuotas",
     monto: 720000.00,
     moneda: "ARS",
-    categoria: "Tecnología, Electrónica & Bazar",
-    subcategoria: "Electrodomésticos para el Hogar",
+    categoria: "Compras",
+    subcategoria: "Hogar y Bazar",
     fecha: formatDate(100),
     tipo: "pareja",
     pagadoPor: "user2",
@@ -469,8 +508,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Calzado deportivo en 3 cuotas fijas",
     monto: 120000.00,
     moneda: "ARS",
-    categoria: "Indumentaria & Calzado",
-    subcategoria: "Calzado, Zapatillas & Borcegos",
+    categoria: "Compras",
+    subcategoria: "Ropa y Calzado",
     fecha: formatDate(10),
     tipo: "individual",
     pagadoPor: "user1",
@@ -488,8 +527,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Upgrade para home office",
     monto: 240000.00,
     moneda: "ARS",
-    categoria: "Tecnología, Electrónica & Bazar",
-    subcategoria: "Celulares, Computación & Accesorios",
+    categoria: "Compras",
+    subcategoria: "Tecnología",
     fecha: formatDate(60),
     tipo: "individual",
     pagadoPor: "user2",
@@ -507,8 +546,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Cafetera y cápsulas en 3 cuotas fijas (¡Última cuota este mes!)",
     monto: 105000.00,
     moneda: "ARS",
-    categoria: "Tecnología, Electrónica & Bazar",
-    subcategoria: "Electrodomésticos para el Hogar",
+    categoria: "Compras",
+    subcategoria: "Hogar y Bazar",
     fecha: formatDate(65),
     tipo: "pareja",
     pagadoPor: "user1",
@@ -531,8 +570,8 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     descripcion: "Indumentaria en 6 cuotas (¡Finaliza este mes!)",
     monto: 180000.00,
     moneda: "ARS",
-    categoria: "Indumentaria & Calzado",
-    subcategoria: "Indumentaria de Invierno",
+    categoria: "Compras",
+    subcategoria: "Ropa y Calzado",
     fecha: formatDate(150),
     tipo: "individual",
     pagadoPor: "user2",

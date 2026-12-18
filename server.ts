@@ -8,7 +8,13 @@ import dotenv from "dotenv";
 import { generateSecret, generateURI, verifySync } from "otplib";
 import QRCode from "qrcode";
 import { createWorker } from "tesseract.js";
+import * as webpush from "web-push";
 import { parseReceiptFromOcrText } from "./src/utils/argentineReceiptOcrParser";
+import {
+  evaluateProactiveAlerts,
+  getLocalDateStr,
+  ProactiveAlertSnapshot,
+} from "./src/utils/proactiveAlertsEvaluator";
 
 dotenv.config();
 
@@ -83,11 +89,29 @@ interface UserDataPayload {
   updatedAt: number;
 }
 
+interface PushSubscriptionRecord {
+  id: string;
+  ownerKey: string;
+  subscription: {
+    endpoint: string;
+    expirationTime?: number | null;
+    keys: {
+      p256dh: string;
+      auth: string;
+    };
+  };
+  enabled: boolean;
+  snapshot?: ProactiveAlertSnapshot | null;
+  sentAlertLog?: Record<string, number>;
+  updatedAt: number;
+}
+
 interface DatabaseSchema {
   users: Record<string, UserRecord>; // Key: email in lowerCase
   accountsData: Record<string, UserDataPayload>; // Key: email in lowerCase or accountCode
   accountCodeToEmail: Record<string, string>; // Map accountCode -> primary email
   subscriptions?: Record<string, any>; // Key: email in lowerCase -> UserSubscription
+  pushSubscriptions?: Record<string, PushSubscriptionRecord>;
   adminConfig?: any;
 }
 
@@ -3742,6 +3766,302 @@ app.post("/api/import/analyze", async (req, res) => {
   }
 });
 
+// ==========================================
+// PROACTIVE WEB PUSH NOTIFICATIONS (VAPID)
+// ==========================================
+
+function ensureVapidKeys(db: DatabaseSchema): { publicKey: string; privateKey: string } {
+  if (!db.adminConfig) db.adminConfig = {};
+  if (
+    !db.adminConfig.vapidKeys ||
+    !db.adminConfig.vapidKeys.publicKey ||
+    !db.adminConfig.vapidKeys.privateKey
+  ) {
+    db.adminConfig.vapidKeys = webpush.generateVAPIDKeys();
+    saveDb(db);
+  }
+  const keys = db.adminConfig.vapidKeys as { publicKey: string; privateKey: string };
+  try {
+    webpush.setVapidDetails("mailto:alertas@gastoar.app", keys.publicKey, keys.privateKey);
+  } catch (err) {
+    console.warn("Failed to configure VAPID details:", err);
+  }
+  return keys;
+}
+
+function makePushRecordId(ownerKey: string, endpoint: string): string {
+  const safeOwner = (ownerKey || "anon").toLowerCase().trim().slice(0, 60);
+  const safeEndpoint = Buffer.from(endpoint).toString("base64url").slice(-36);
+  return `${safeOwner}::${safeEndpoint}`;
+}
+
+async function dispatchProactivePushForRecord(
+  db: DatabaseSchema,
+  rec: PushSubscriptionRecord,
+  options?: { force?: boolean }
+): Promise<{ alerts: any[]; pushedCount: number; removed?: boolean }> {
+  if (!rec.enabled || !rec.subscription?.endpoint || !rec.snapshot) {
+    return { alerts: [], pushedCount: 0 };
+  }
+
+  ensureVapidKeys(db);
+
+  const todayArStr = getLocalDateStr(new Date(), -180); // Argentina UTC-3
+  const alerts = evaluateProactiveAlerts({
+    ...rec.snapshot,
+    todayStr: rec.snapshot.todayStr || todayArStr,
+  });
+
+  if (alerts.length === 0) {
+    return { alerts: [], pushedCount: 0 };
+  }
+
+  if (!rec.sentAlertLog) rec.sentAlertLog = {};
+  const now = Date.now();
+  const COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12 hours deduplication
+  let pushedCount = 0;
+
+  for (const alert of alerts.slice(0, 3)) {
+    const lastSent = rec.sentAlertLog[alert.key] || 0;
+    if (!options?.force && now - lastSent < COOLDOWN_MS) {
+      continue;
+    }
+
+    try {
+      await webpush.sendNotification(
+        rec.subscription as any,
+        JSON.stringify({
+          title: alert.title,
+          body: alert.body,
+          tag: alert.tag,
+          url: alert.url,
+          alertType: alert.type,
+        })
+      );
+      rec.sentAlertLog[alert.key] = now;
+      pushedCount++;
+    } catch (err: any) {
+      const statusCode = err?.statusCode;
+      if (statusCode === 404 || statusCode === 410) {
+        rec.enabled = false;
+        return { alerts, pushedCount, removed: true };
+      }
+      console.warn("Web Push send failed for record:", rec.id, statusCode || err?.message);
+    }
+  }
+
+  return { alerts, pushedCount };
+}
+
+async function runProactivePushSweep() {
+  try {
+    const db = getDb();
+    if (!db.pushSubscriptions) return;
+    let dirty = false;
+    for (const key of Object.keys(db.pushSubscriptions)) {
+      const rec = db.pushSubscriptions[key];
+      if (!rec || !rec.enabled || !rec.snapshot) continue;
+      const res = await dispatchProactivePushForRecord(db, rec, { force: false });
+      if (res.pushedCount > 0 || res.removed) {
+        dirty = true;
+      }
+    }
+    if (dirty) {
+      saveDb(db);
+    }
+  } catch (err) {
+    console.warn("Proactive push sweep error:", err);
+  }
+}
+
+app.get("/api/push/vapid-public-key", (_req, res) => {
+  try {
+    const db = getDb();
+    const keys = ensureVapidKeys(db);
+    return res.json({ success: true, publicKey: keys.publicKey });
+  } catch (err: any) {
+    console.error("Error generating VAPID key:", err);
+    return res.status(500).json({ success: false, error: "No se pudo obtener la clave Push." });
+  }
+});
+
+app.post("/api/push/subscribe", (req, res) => {
+  try {
+    const { ownerKey, subscription, snapshot } = req.body || {};
+    if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
+      return res.status(400).json({ success: false, error: "Suscripción Push inválida." });
+    }
+    const db = getDb();
+    ensureVapidKeys(db);
+    if (!db.pushSubscriptions) db.pushSubscriptions = {};
+
+    const cleanOwner = String(ownerKey || "usuario").toLowerCase().trim();
+    const id = makePushRecordId(cleanOwner, subscription.endpoint);
+    const existing = db.pushSubscriptions[id];
+
+    db.pushSubscriptions[id] = {
+      id,
+      ownerKey: cleanOwner,
+      subscription,
+      enabled: true,
+      snapshot: snapshot || existing?.snapshot || null,
+      sentAlertLog: existing?.sentAlertLog || {},
+      updatedAt: Date.now(),
+    };
+    saveDb(db);
+
+    return res.json({ success: true, id });
+  } catch (err: any) {
+    console.error("Error in /api/push/subscribe:", err);
+    return res.status(500).json({ success: false, error: "No se pudo registrar la suscripción Push." });
+  }
+});
+
+app.post("/api/push/unsubscribe", (req, res) => {
+  try {
+    const { ownerKey, endpoint } = req.body || {};
+    const db = getDb();
+    if (!db.pushSubscriptions) return res.json({ success: true });
+
+    const cleanOwner = ownerKey ? String(ownerKey).toLowerCase().trim() : "";
+    let changed = false;
+    for (const key of Object.keys(db.pushSubscriptions)) {
+      const rec = db.pushSubscriptions[key];
+      if (
+        (endpoint && rec?.subscription?.endpoint === endpoint) ||
+        (cleanOwner && rec?.ownerKey === cleanOwner)
+      ) {
+        rec.enabled = false;
+        rec.updatedAt = Date.now();
+        changed = true;
+      }
+    }
+    if (changed) saveDb(db);
+    return res.json({ success: true });
+  } catch (err) {
+    return res.status(500).json({ success: false });
+  }
+});
+
+app.post("/api/push/sync-snapshot", async (req, res) => {
+  try {
+    const { ownerKey, endpoint, snapshot, checkImmediate } = req.body || {};
+    if (!snapshot || typeof snapshot.currentBalance !== "number") {
+      return res.status(400).json({ success: false, error: "Snapshot inválido." });
+    }
+
+    const db = getDb();
+    if (!db.pushSubscriptions) db.pushSubscriptions = {};
+
+    const cleanOwner = ownerKey ? String(ownerKey).toLowerCase().trim() : "";
+    let updatedCount = 0;
+    let pushedCount = 0;
+
+    for (const key of Object.keys(db.pushSubscriptions)) {
+      const rec = db.pushSubscriptions[key];
+      if (!rec) continue;
+      const matchEndpoint = endpoint && rec.subscription?.endpoint === endpoint;
+      const matchOwner = cleanOwner && rec.ownerKey === cleanOwner;
+      if (matchEndpoint || matchOwner) {
+        rec.snapshot = snapshot;
+        rec.updatedAt = Date.now();
+        updatedCount++;
+        if (checkImmediate && rec.enabled) {
+          const result = await dispatchProactivePushForRecord(db, rec, { force: false });
+          pushedCount += result.pushedCount;
+        }
+      }
+    }
+
+    if (updatedCount > 0) saveDb(db);
+    return res.json({ success: true, updatedCount, pushedCount });
+  } catch (err) {
+    console.error("Error in /api/push/sync-snapshot:", err);
+    return res.status(500).json({ success: false });
+  }
+});
+
+app.post("/api/push/check-now", async (req, res) => {
+  try {
+    const { ownerKey, endpoint, snapshot, force } = req.body || {};
+    const db = getDb();
+    if (!db.pushSubscriptions) {
+      return res.json({ success: true, alerts: snapshot ? evaluateProactiveAlerts(snapshot) : [], pushedCount: 0 });
+    }
+
+    const cleanOwner = ownerKey ? String(ownerKey).toLowerCase().trim() : "";
+    let pushedCount = 0;
+    let latestAlerts: any[] = snapshot ? evaluateProactiveAlerts(snapshot) : [];
+    let dirty = false;
+
+    for (const key of Object.keys(db.pushSubscriptions)) {
+      const rec = db.pushSubscriptions[key];
+      if (!rec || !rec.enabled) continue;
+      if (
+        (endpoint && rec.subscription?.endpoint === endpoint) ||
+        (cleanOwner && rec.ownerKey === cleanOwner)
+      ) {
+        if (snapshot) rec.snapshot = snapshot;
+        const result = await dispatchProactivePushForRecord(db, rec, { force: Boolean(force) });
+        pushedCount += result.pushedCount;
+        if (result.alerts.length > 0) latestAlerts = result.alerts;
+        if (result.pushedCount > 0 || result.removed || snapshot) dirty = true;
+      }
+    }
+
+    if (dirty) saveDb(db);
+    return res.json({ success: true, alerts: latestAlerts, pushedCount });
+  } catch (err) {
+    console.error("Error in /api/push/check-now:", err);
+    return res.status(500).json({ success: false });
+  }
+});
+
+app.post("/api/push/test", async (req, res) => {
+  try {
+    const { subscription, ownerKey, title, body } = req.body || {};
+    const db = getDb();
+    ensureVapidKeys(db);
+
+    let targetSub = subscription;
+    if (!targetSub?.endpoint && ownerKey && db.pushSubscriptions) {
+      const cleanOwner = String(ownerKey).toLowerCase().trim();
+      const rec = Object.values(db.pushSubscriptions).find(
+        (r) => r && r.enabled && r.ownerKey === cleanOwner && r.subscription?.endpoint
+      );
+      if (rec) targetSub = rec.subscription;
+    }
+
+    if (!targetSub?.endpoint) {
+      return res.status(404).json({
+        success: false,
+        error: "No hay suscripción Push activa en el navegador.",
+      });
+    }
+
+    await webpush.sendNotification(
+      targetSub,
+      JSON.stringify({
+        title: title || "🔔 Alertas proactivas de GastoAR activas",
+        body:
+          body ||
+          "Te avisaremos en segundo plano si tu saldo proyectado baja de tu umbral o vence un pago sin saldo suficiente.",
+        tag: "gastoar-proactive-test",
+        url: "/flujo-caja",
+        alertType: "test",
+      })
+    );
+
+    return res.json({ success: true });
+  } catch (err: any) {
+    console.warn("Error sending test web push:", err?.statusCode || err?.message);
+    return res.status(500).json({
+      success: false,
+      error: "No se pudo entregar el push de prueba al navegador.",
+    });
+  }
+});
+
 // Handle unmatched API routes with JSON 404 instead of HTML SPA fallback
 app.all("/api/*", (_req, res) => {
   res.status(404).json({ success: false, error: "Ruta de API no encontrada." });
@@ -3769,6 +4089,14 @@ async function startServer() {
     console.log(`Server running on http://${HOST}:${PORT}`);
   });
 
+  // Background proactive push alert sweep every 15 minutes
+  const startupPushTimer = setTimeout(() => {
+    runProactivePushSweep();
+  }, 15000);
+  const periodicPushTimer = setInterval(() => {
+    runProactivePushSweep();
+  }, 15 * 60 * 1000);
+
   server.on("error", (err: any) => {
     if (err.code === "EADDRINUSE") {
       console.warn(`Port ${PORT} is busy, retrying in 1000ms...`);
@@ -3784,6 +4112,8 @@ async function startServer() {
   });
 
   const cleanup = () => {
+    clearTimeout(startupPushTimer);
+    clearInterval(periodicPushTimer);
     try {
       server.close();
     } catch {}

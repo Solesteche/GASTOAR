@@ -24,10 +24,12 @@ import {
   Wallet,
   Camera,
   Loader2,
+  Star,
 } from 'lucide-react';
 import { CategoryMap, CoupleProfile, ExpenseMode, PaymentMethod, SplitType, Transaction, WalletAccount } from '../types';
 import { BankCardSelect } from './BankCardSelect';
 import { analyzeReceiptImage, compressImageForAnalysis } from '../utils/receiptImageParser';
+import { makeSubFavKey, parseSubFavKey } from '../data/initialData';
 
 interface TransactionModalProps {
   isOpen: boolean;
@@ -36,6 +38,11 @@ interface TransactionModalProps {
   onDelete?: (id: string) => void;
   editingTransaction?: Transaction | null;
   categoryMap: CategoryMap;
+  favoriteCategories?: string[];
+  favoriteSubcategories?: string[];
+  favoritePaymentMethods?: PaymentMethod[];
+  favoriteCards?: string[];
+  onToggleFavoriteCard?: (cardName: string) => void;
   profile: CoupleProfile;
   wallets?: WalletAccount[];
   initialIsCuotas?: boolean;
@@ -43,7 +50,9 @@ interface TransactionModalProps {
   activeMode?: ExpenseMode;
 }
 
-const COMMON_INSTALLMENTS = [1, 3, 6, 9, 12, 18, 24];
+const COMMON_INSTALLMENTS = [1, 3, 6, 12];
+const EXPENSE_PAYMENT_METHODS: PaymentMethod[] = ['Débito', 'Crédito', 'Mercado Pago', 'Transferencia', 'Efectivo', 'Otro'];
+const LAST_DEFAULTS_KEY = 'gastoar_last_tx_defaults_v1';
 
 const INCOME_PRESETS = [
   { label: 'Sueldo / Salario',        category: 'Ingresos', subcategory: 'Sueldo',      icon: '💼' },
@@ -77,12 +86,19 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   onDelete,
   editingTransaction,
   categoryMap,
+  favoriteCategories = [],
+  favoriteSubcategories = [],
+  favoritePaymentMethods = [],
+  favoriteCards = [],
+  onToggleFavoriteCard,
   profile,
   wallets = [],
   initialIsCuotas = false,
   initialTransactionType = 'gasto',
   activeMode = 'individual',
 }) => {
+  const [showMoreOptions, setShowMoreOptions] = useState(false);
+  const [showCustomDate, setShowCustomDate] = useState(false);
 
   // ── Estado del formulario ─────────────────────────────────────────────────
   const [tipoTransaccion, setTipoTransaccion] = useState<'gasto' | 'ingreso'>('gasto');
@@ -184,15 +200,28 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setComprobanteUrl(editingTransaction.comprobanteUrl || '');
       setDetectedInputMethod(editingTransaction.inputMethod);
       setScannedHora(editingTransaction.hora);
+      setShowMoreOptions(Boolean(editingTransaction.descripcion || editingTransaction.comprobanteUrl || editingTransaction.walletId));
+      const todayIso = new Date().toISOString().split('T')[0];
+      const yest = new Date(); yest.setDate(yest.getDate() - 1);
+      const yestIso = yest.toISOString().split('T')[0];
+      setShowCustomDate(Boolean(editingTransaction.fecha && editingTransaction.fecha !== todayIso && editingTransaction.fecha !== yestIso));
     } else {
+      let lastDefaults: { tipo?: 'individual' | 'pareja'; metodoPago?: PaymentMethod; tarjetaNombre?: string } = {};
+      try {
+        const raw = localStorage.getItem(LAST_DEFAULTS_KEY);
+        if (raw) lastDefaults = JSON.parse(raw);
+      } catch {}
+
       const mode = initialTransactionType || 'gasto';
       setTipoTransaccion(mode);
-      const defaultTipo = activeMode === 'pareja' ? 'pareja' : (mode === 'ingreso' ? 'individual' : 'pareja');
+      const defaultTipo = mode === 'ingreso'
+        ? 'individual'
+        : (activeMode === 'pareja' ? 'pareja' : (lastDefaults.tipo || 'pareja'));
       setTipo(defaultTipo);
       setConcepto(mode === 'ingreso' ? 'Sueldo' : '');
       setDescripcion('');
       setMonto('');
-      const firstCat = Object.keys(categoryMap)[0] || 'Alimentación';
+      const firstCat = favoriteCategories.find(c => c !== 'Ingresos' && categoryMap[c]) || Object.keys(categoryMap)[0] || 'Alimentación';
       setCategoria(mode === 'ingreso' ? 'Ingresos' : firstCat);
       setSubcategoria(mode === 'ingreso' ? 'Sueldo' : (categoryMap[firstCat]?.[0] || ''));
       setFecha(new Date().toISOString().split('T')[0]);
@@ -202,12 +231,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setUser2Percent(50);
       const nextMonthPay = new Date(); nextMonthPay.setMonth(nextMonthPay.getMonth() + 1); nextMonthPay.setDate(10);
       const defaultFirstPay = nextMonthPay.toISOString().split('T')[0];
+      const preferredCard = favoriteCards[0] || lastDefaults.tarjetaNombre || 'Visa Santander';
       if (initialIsCuotas && mode === 'gasto') {
         setMetodoPago('Crédito'); setEsCuotas(true); setCuotasTotal(6); setCuotaActual(1);
       } else {
-        setMetodoPago(mode === 'ingreso' ? 'Transferencia' : 'Débito'); setEsCuotas(false); setCuotasTotal(3); setCuotaActual(1);
+        const preferredMethod: PaymentMethod = mode === 'ingreso'
+          ? 'Transferencia'
+          : (favoritePaymentMethods[0] || lastDefaults.metodoPago || 'Débito');
+        setMetodoPago(preferredMethod); setEsCuotas(false); setCuotasTotal(3); setCuotaActual(1);
       }
-      setTarjetaNombre('Visa Santander');
+      setTarjetaNombre(preferredCard);
       setFechaPrimerPago(defaultFirstPay);
       setPrimerMesCuota(defaultFirstPay.substring(0, 7));
       setMontoPorCuotaInput('');
@@ -215,6 +248,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setComprobanteUrl('');
       setDetectedInputMethod('manual');
       setScannedHora(undefined);
+      setShowMoreOptions(false);
+      setShowCustomDate(false);
     }
     setConfirmingDelete(false);
     setIsScanningImage(false);
@@ -345,7 +380,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   const handleSwitchToGasto = () => {
     const validExpenseCats = Object.keys(categoryMap).filter((c) => c !== 'Ingresos');
-    const fallbackCat = validExpenseCats[0] || 'Alimentación & Bebidas';
+    const fallbackCat = validExpenseCats[0] || 'Alimentación';
     const hasValidExpenseCat = Boolean(categoria && categoria !== 'Ingresos' && categoryMap[categoria]);
     const nextCat = hasValidExpenseCat ? categoria : fallbackCat;
     const nextSub = categoryMap[nextCat]?.includes(subcategoria)
@@ -433,10 +468,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     const numMonto = parseFloat(monto);
     const isIncome = tipoTransaccion === 'ingreso';
 
-    if (!concepto.trim()) {
-      errors.concepto = isIncome
-        ? 'Ingresá el concepto o quién te pagó'
-        : 'Ingresá el concepto o comercio';
+    if (isIncome && !concepto.trim()) {
+      errors.concepto = 'Ingresá el concepto o quién te pagó';
     }
     if (isNaN(numMonto) || numMonto <= 0) {
       errors.monto = 'Ingresá un monto mayor a $0';
@@ -512,9 +545,19 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         ? (parseFloat(montoPorCuotaInput) || numMonto / (cuotasTotal || 1))
         : undefined;
 
+      const finalConcepto = concepto.trim() || safeSubcategoria || safeCategoria;
+
+      try {
+        localStorage.setItem(LAST_DEFAULTS_KEY, JSON.stringify({
+          tipo,
+          metodoPago: isInstallmentActive ? 'Crédito' : metodoPago,
+          tarjetaNombre: (isInstallmentActive || metodoPago === 'Crédito') ? tarjetaNombre.trim() : undefined,
+        }));
+      } catch {}
+
       onSave({
         id: editingTransaction ? editingTransaction.id : undefined,
-        concepto: concepto.trim(),
+        concepto: finalConcepto,
         descripcion: descripcion.trim(),
         monto: numMonto,
         moneda: profile.currency || 'ARS',
@@ -552,7 +595,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-3xl shadow-2xl w-full max-w-xl overflow-hidden flex flex-col my-auto max-h-[92vh] animate-in fade-in zoom-in-95 duration-200">
+      <div className="bg-white rounded-3xl shadow-2xl w-full max-w-xl overflow-hidden flex flex-col my-auto max-h-[92vh] min-w-0 animate-in fade-in zoom-in-95 duration-200">
 
         {/* Header */}
         <div className={`p-4 sm:p-5 flex items-center justify-between shrink-0 transition-colors duration-200 text-white ${isIncome ? 'bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700' : 'bg-slate-900'}`}>
@@ -614,7 +657,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} noValidate className="p-5 space-y-4 overflow-y-auto">
+        <form onSubmit={handleSubmit} noValidate className="p-4 sm:p-5 space-y-4 overflow-y-auto overflow-x-hidden min-w-0">
 
           {/* Switcher Gasto / Egreso vs Ingreso */}
           <div className="space-y-1">
@@ -840,111 +883,174 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 </div>
               </div>
 
-              {/* Concepto & Monto */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                <div className="sm:col-span-7">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Concepto / Comercio *</label>
-                  <input
-                    id="field-concepto"
-                    type="text"
-                    value={concepto}
-                    onChange={(e) => { setConcepto(e.target.value); if (formErrors.concepto) setFormErrors(p => ({ ...p, concepto: '' })); }}
-                    placeholder="Ej: Smart TV, Supermercado, Zapatillas..."
-                    className={`w-full px-3 py-2.5 bg-slate-50 rounded-xl text-sm focus:ring-2 focus:bg-white focus:outline-none transition-all border ${formErrors.concepto ? 'border-red-400 ring-1 ring-red-300 bg-red-50/30' : 'border-slate-300 focus:ring-indigo-500'}`}
-                  />
-                  <FieldError msg={formErrors.concepto} />
-                </div>
-                <div className="sm:col-span-5">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Monto Total ({profile.currency || 'ARS'}) *</label>
-                  <div className="relative">
+              {/* Monto (prominente) & Concepto (opcional) */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 min-w-0">
+                <div className="sm:col-span-5 min-w-0">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">Monto Total ({profile.currency || 'ARS'}) *</label>
+                  <div className="relative min-w-0">
                     <input
                       id="field-monto"
                       type="number" step="0.01" min="0.01"
                       value={monto}
                       onChange={(e) => handleTotalMontoChange(e.target.value)}
                       placeholder="0.00"
-                      className={`w-full pl-3 pr-9 py-2.5 rounded-xl text-sm font-bold focus:ring-2 focus:bg-white focus:outline-none transition-all border ${formErrors.monto ? 'border-red-400 ring-1 ring-red-300 bg-red-50/30 text-red-900' : 'border-slate-300 bg-slate-50 text-slate-900 focus:ring-indigo-500'}`}
+                      className={`w-full min-w-0 pl-3 pr-10 py-2.5 rounded-xl text-base font-black focus:ring-2 focus:bg-white focus:outline-none transition-all border ${formErrors.monto ? 'border-red-400 ring-1 ring-red-300 bg-red-50/30 text-red-900' : 'border-purple-300 dark:border-purple-500/40 bg-purple-50/40 dark:bg-purple-500/10 text-slate-900 dark:text-white focus:ring-purple-500'}`}
                     />
                     <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">{profile.currency || '$'}</span>
                   </div>
                   <FieldError msg={formErrors.monto} />
                 </div>
+                <div className="sm:col-span-7 min-w-0">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                    Concepto / Comercio <span className="text-slate-400 font-normal">(opcional)</span>
+                  </label>
+                  <input
+                    id="field-concepto"
+                    type="text"
+                    value={concepto}
+                    onChange={(e) => { setConcepto(e.target.value); if (formErrors.concepto) setFormErrors(p => ({ ...p, concepto: '' })); }}
+                    placeholder={subcategoria || categoria ? `Ej: ${subcategoria || categoria}` : 'Ej: Supermercado, Café, Farmacia...'}
+                    className={`w-full min-w-0 px-3 py-2.5 bg-slate-50 dark:bg-slate-800/70 rounded-xl text-sm focus:ring-2 focus:bg-white dark:focus:bg-slate-800 focus:outline-none transition-all border ${formErrors.concepto ? 'border-red-400 ring-1 ring-red-300 bg-red-50/30' : 'border-slate-300 dark:border-slate-700 focus:ring-indigo-500 dark:text-white'}`}
+                  />
+                  <FieldError msg={formErrors.concepto} />
+                </div>
               </div>
 
-              {/* Método de pago & Cuotas */}
-              <div className="p-3.5 bg-slate-50 border border-slate-200/90 rounded-2xl space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700">Método de Pago</label>
-                    <p className="text-[11px] text-slate-400">Forma de pago utilizada</p>
+              {/* Medio de pago (chips con favoritos primero) & Cuotas */}
+              <div className="p-3 sm:p-3.5 bg-slate-50 dark:bg-slate-800/40 border border-slate-200/90 dark:border-slate-700/80 rounded-2xl space-y-3 min-w-0 overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                  <div className="min-w-0">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">Medio de Pago</label>
+                    <p className="text-[11px] text-slate-400">
+                      {favoritePaymentMethods.length > 0
+                        ? 'Tus favoritos aparecen primero'
+                        : 'Tocá una opción para elegir cómo pagaste'}
+                    </p>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <select value={metodoPago} onChange={(e) => handleMetodoPagoChange(e.target.value as PaymentMethod)} className="px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:outline-none">
-                      <option value="Débito">Tarjeta de Débito</option>
-                      <option value="Crédito">Tarjeta de Crédito</option>
-                      <option value="Mercado Pago">Mercado Pago / Billetera</option>
-                      <option value="Transferencia">Transferencia Bancaria</option>
-                      <option value="Efectivo">Efectivo</option>
-                      <option value="Otro">Otro</option>
-                    </select>
-                    <button type="button"
-                      onClick={() => { const next = !esCuotas; setEsCuotas(next); if (next && metodoPago !== 'Crédito') setMetodoPago('Crédito'); }}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border ${esCuotas ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'}`}
-                    >
-                      <CreditCard className="w-3.5 h-3.5" />
-                      <span>{esCuotas ? 'En Cuotas (Activo)' : '¿En Cuotas?'}</span>
-                    </button>
-                  </div>
+                  <button type="button"
+                    onClick={() => { const next = !esCuotas; setEsCuotas(next); if (next && metodoPago !== 'Crédito') setMetodoPago('Crédito'); }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border shrink-0 cursor-pointer ${esCuotas ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700'}`}
+                  >
+                    <CreditCard className="w-3.5 h-3.5" />
+                    <span>{esCuotas ? 'En cuotas' : '¿En cuotas?'}</span>
+                  </button>
                 </div>
 
+                {(() => {
+                  const favMethodSet = new Set(favoritePaymentMethods);
+                  const sortedMethods = [...EXPENSE_PAYMENT_METHODS].sort((a, b) => {
+                    const af = favMethodSet.has(a) ? 0 : 1;
+                    const bf = favMethodSet.has(b) ? 0 : 1;
+                    return af - bf;
+                  });
+                  return (
+                    <div className="flex flex-wrap gap-1.5 min-w-0">
+                      {sortedMethods.map((method) => {
+                        const isSelected = metodoPago === method;
+                        const isFav = favMethodSet.has(method);
+                        return (
+                          <button
+                            key={method}
+                            type="button"
+                            onClick={() => handleMetodoPagoChange(method)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer ${
+                              isSelected
+                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                : isFav
+                                  ? 'bg-amber-50/80 dark:bg-amber-500/10 text-amber-900 dark:text-amber-200 border-amber-300/80 dark:border-amber-500/30 hover:bg-amber-100/80'
+                                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                            }`}
+                          >
+                            {isFav && (
+                              <Star className={`w-3 h-3 ${isSelected ? 'fill-amber-300 text-amber-300' : 'fill-amber-400 text-amber-500'}`} />
+                            )}
+                            <span>{method}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+
                 {!esCuotas && metodoPago === 'Crédito' && tipoTransaccion === 'gasto' && (
-                  <div className="pt-3 border-t border-slate-200 animate-in fade-in duration-150">
-                    <BankCardSelect value={tarjetaNombre} onChange={setTarjetaNombre} label="Tarjeta / Banco Emisor (1 pago)" showQuickChips={true} />
+                  <div className="pt-3 border-t border-slate-200 dark:border-slate-700 animate-in fade-in duration-150 min-w-0">
+                    <BankCardSelect
+                      value={tarjetaNombre}
+                      onChange={setTarjetaNombre}
+                      label="Tarjeta / Banco Emisor (1 pago)"
+                      showQuickChips={true}
+                      favoriteCards={favoriteCards}
+                      onToggleFavoriteCard={onToggleFavoriteCard}
+                    />
                   </div>
                 )}
 
                 {esCuotas && (
-                  <div className="pt-3 border-t border-slate-200 space-y-3.5 animate-in fade-in slide-in-from-top-2 duration-150">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-indigo-950 flex items-center gap-1.5">
-                        <Sparkles className="w-3.5 h-3.5 text-indigo-600" /><span>Configuración de Plan en Cuotas</span>
+                  <div className="pt-3 border-t border-slate-200 dark:border-slate-700 space-y-3.5 animate-in fade-in slide-in-from-top-2 duration-150 min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-indigo-950 dark:text-indigo-200 flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" /><span>Plan en Cuotas</span>
                       </span>
-                      <span className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-200">Tarjeta de Crédito</span>
+                      <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-500/15 px-2 py-0.5 rounded-full border border-indigo-200 dark:border-indigo-500/30">Crédito</span>
                     </div>
-                    <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
-                      <BankCardSelect value={tarjetaNombre} onChange={setTarjetaNombre} label="Tarjeta / Banco Emisor (Argentina)" showQuickChips={true} />
+                    <div className="bg-white/70 dark:bg-slate-900/40 p-3 rounded-xl border border-slate-200 dark:border-slate-700 min-w-0 overflow-hidden">
+                      <BankCardSelect
+                        value={tarjetaNombre}
+                        onChange={setTarjetaNombre}
+                        label="Tarjeta / Banco Emisor"
+                        showQuickChips={true}
+                        favoriteCards={favoriteCards}
+                        onToggleFavoriteCard={onToggleFavoriteCard}
+                      />
                     </div>
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <label id="field-cuotas" className="block text-xs font-semibold text-slate-700">Cantidad de Cuotas *</label>
-                        <span className="text-xs font-bold text-indigo-600">{cuotasTotal} cuota{cuotasTotal > 1 ? 's' : ''}</span>
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <label id="field-cuotas" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">Cantidad de Cuotas *</label>
+                        <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400 shrink-0">{cuotasTotal} cuota{cuotasTotal > 1 ? 's' : ''}</span>
                       </div>
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                         {COMMON_INSTALLMENTS.map((n) => (
                           <button key={n} type="button" onClick={() => handleCuotasTotalChange(n)}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${cuotasTotal === n ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'}`}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${cuotasTotal === n ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'}`}
                           >
                             {n} {n === 1 ? 'pago' : 'cuotas'}
                           </button>
                         ))}
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Otra:</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={60}
+                            value={COMMON_INSTALLMENTS.includes(cuotasTotal) ? '' : cuotasTotal}
+                            onChange={(e) => {
+                              const parsed = parseInt(e.target.value, 10);
+                              if (!isNaN(parsed) && parsed >= 1 && parsed <= 60) {
+                                handleCuotasTotalChange(parsed);
+                              }
+                            }}
+                            placeholder="Ej: 9"
+                            className="w-16 px-2 py-1.5 rounded-lg text-xs font-bold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          />
+                        </div>
                       </div>
                       <FieldError msg={formErrors.cuotas} />
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">Valor por Cuota ({profile.currency || 'ARS'})</label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
+                      <div className="min-w-0">
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">Valor por Cuota ({profile.currency || 'ARS'})</label>
                         <input type="number" step="0.01"
                           value={montoPorCuotaInput || (monto && cuotasTotal ? (parseFloat(monto) / cuotasTotal).toFixed(2) : '')}
                           onChange={(e) => handleMontoPorCuotaChange(e.target.value)}
                           placeholder="0.00"
-                          className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-xl text-xs font-bold text-indigo-900 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                          className="w-full min-w-0 px-3 py-2 bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-500/40 rounded-xl text-xs font-bold text-indigo-900 dark:text-indigo-200 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
                         />
                       </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">Vencimiento / Primer Resumen</label>
+                      <div className="min-w-0">
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">Vencimiento / Primer Resumen</label>
                         <input type="date" value={fechaPrimerPago}
                           onChange={(e) => { setFechaPrimerPago(e.target.value); setPrimerMesCuota(e.target.value.substring(0, 7)); }}
-                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                          className="w-full min-w-0 max-w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs dark:text-white focus:ring-2 focus:ring-indigo-500 focus:outline-none"
                         />
                       </div>
                     </div>
@@ -952,33 +1058,130 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 )}
               </div>
 
-              {/* Descripción */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Descripción / Detalle (Opcional)</label>
-                <input type="text" value={descripcion} onChange={(e) => setDescripcion(e.target.value)} placeholder="Ej: Cuotas sin interés, supermercado mensual..." className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-indigo-500 focus:bg-white focus:outline-none transition-all" />
-              </div>
+              {/* Favoritos rápidos (Categorías y Subcategorías) */}
+              {(() => {
+                const favCatSet = new Set(favoriteCategories);
+                const favSubSet = new Set(favoriteSubcategories);
+                const validFavSubs = favoriteSubcategories
+                  .map((k) => parseSubFavKey(k))
+                  .filter((p): p is { category: string; subcategory: string } =>
+                    Boolean(p && p.category !== 'Ingresos' && categoryMap[p.category]?.includes(p.subcategory))
+                  );
+                const validFavCats = favoriteCategories.filter(
+                  (c) => c !== 'Ingresos' && Boolean(categoryMap[c])
+                );
 
-              {/* Categoría & Subcategoría */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Categoría *</label>
-                  <select
-                    id="field-categoria"
-                    value={categoria && categoria !== 'Ingresos' && categoryMap[categoria] ? categoria : (Object.keys(categoryMap).find(c => c !== 'Ingresos') || '')}
-                    onChange={(e) => { handleCategoryChange(e.target.value); if (formErrors.categoria) setFormErrors(p => ({ ...p, categoria: '' })); }}
-                    className={`w-full px-3 py-2.5 bg-slate-50 rounded-xl text-xs font-medium focus:ring-2 focus:bg-white focus:outline-none border ${formErrors.categoria ? 'border-red-400 ring-1 ring-red-300' : 'border-slate-300 focus:ring-indigo-500'}`}
-                  >
-                    {Object.keys(categoryMap).filter((cat) => cat !== 'Ingresos').map((cat) => <option key={cat} value={cat}>{cat}</option>)}
-                  </select>
-                  <FieldError msg={formErrors.categoria} />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Subcategoría *</label>
-                  <select value={subcategoria} onChange={(e) => setSubcategoria(e.target.value)} className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium focus:ring-2 focus:ring-indigo-500 focus:bg-white focus:outline-none">
-                    {(categoryMap[categoria] || categoryMap[Object.keys(categoryMap).find(c => c !== 'Ingresos') || ''] || []).map((sub) => <option key={sub} value={sub}>{sub}</option>)}
-                  </select>
-                </div>
-              </div>
+                const allExpenseCats = Object.keys(categoryMap).filter((cat) => cat !== 'Ingresos');
+                const sortedExpenseCats = [...allExpenseCats].sort((a, b) => {
+                  const af = favCatSet.has(a) ? 0 : 1;
+                  const bf = favCatSet.has(b) ? 0 : 1;
+                  return af - bf;
+                });
+
+                const currentCat =
+                  categoria && categoria !== 'Ingresos' && categoryMap[categoria]
+                    ? categoria
+                    : (allExpenseCats[0] || '');
+                const rawSubs = categoryMap[currentCat] || [];
+                const sortedSubs = [...rawSubs].sort((a, b) => {
+                  const af = favSubSet.has(makeSubFavKey(currentCat, a)) ? 0 : 1;
+                  const bf = favSubSet.has(makeSubFavKey(currentCat, b)) ? 0 : 1;
+                  return af - bf;
+                });
+
+                return (
+                  <div className="space-y-3">
+                    {(validFavSubs.length > 0 || validFavCats.length > 0) && (
+                      <div className="space-y-1.5">
+                        <label className="text-[11px] font-bold text-amber-700 dark:text-amber-300 flex items-center gap-1">
+                          <Star className="w-3 h-3 fill-amber-400 text-amber-500" />
+                          <span>Favoritos rápidos</span>
+                        </label>
+                        <div className="flex flex-wrap gap-1.5">
+                          {validFavSubs.map(({ category: fCat, subcategory: fSub }) => {
+                            const selected = categoria === fCat && subcategoria === fSub;
+                            return (
+                              <button
+                                key={`${fCat}::${fSub}`}
+                                type="button"
+                                onClick={() => {
+                                  setCategoria(fCat);
+                                  setSubcategoria(fSub);
+                                  if (formErrors.categoria) setFormErrors(p => ({ ...p, categoria: '' }));
+                                }}
+                                className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition-all cursor-pointer flex items-center gap-1 ${
+                                  selected
+                                    ? 'bg-amber-400/25 border-amber-500 text-amber-900 dark:text-amber-200 shadow-2xs'
+                                    : 'bg-amber-50/70 dark:bg-amber-500/10 border-amber-200/80 dark:border-amber-500/30 text-amber-800 dark:text-amber-200 hover:bg-amber-100/70'
+                                }`}
+                                title={`${fCat} → ${fSub}`}
+                              >
+                                <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-500" />
+                                <span>{fSub}</span>
+                              </button>
+                            );
+                          })}
+                          {validFavCats.map((fCat) => {
+                            const selected = categoria === fCat && !validFavSubs.some(s => s.category === fCat && s.subcategory === subcategoria);
+                            return (
+                              <button
+                                key={fCat}
+                                type="button"
+                                onClick={() => {
+                                  handleCategoryChange(fCat);
+                                  if (formErrors.categoria) setFormErrors(p => ({ ...p, categoria: '' }));
+                                }}
+                                className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition-all cursor-pointer flex items-center gap-1 ${
+                                  selected
+                                    ? 'bg-purple-600 border-purple-600 text-white shadow-2xs'
+                                    : 'bg-purple-50/70 dark:bg-purple-950/40 border-purple-200/80 dark:border-purple-800/40 text-purple-800 dark:text-purple-200 hover:bg-purple-100/70'
+                                }`}
+                              >
+                                <Star className={`w-2.5 h-2.5 ${selected ? 'fill-amber-300 text-amber-300' : 'fill-amber-400 text-amber-500'}`} />
+                                <span>{fCat}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Categoría & Subcategoría */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Categoría *</label>
+                        <select
+                          id="field-categoria"
+                          value={currentCat}
+                          onChange={(e) => { handleCategoryChange(e.target.value); if (formErrors.categoria) setFormErrors(p => ({ ...p, categoria: '' })); }}
+                          className={`w-full px-3 py-2.5 bg-slate-50 rounded-xl text-xs font-medium focus:ring-2 focus:bg-white focus:outline-none border ${formErrors.categoria ? 'border-red-400 ring-1 ring-red-300' : 'border-slate-300 focus:ring-indigo-500'}`}
+                        >
+                          {sortedExpenseCats.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {favCatSet.has(cat) ? `★ ${cat}` : cat}
+                            </option>
+                          ))}
+                        </select>
+                        <FieldError msg={formErrors.categoria} />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Subcategoría *</label>
+                        <select
+                          value={subcategoria}
+                          onChange={(e) => setSubcategoria(e.target.value)}
+                          className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium focus:ring-2 focus:ring-indigo-500 focus:bg-white focus:outline-none"
+                        >
+                          {sortedSubs.map((sub) => (
+                            <option key={sub} value={sub}>
+                              {favSubSet.has(makeSubFavKey(currentCat, sub)) ? `★ ${sub}` : sub}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Pareja — quien pagó & split */}
               {tipo === 'pareja' && (
@@ -997,10 +1200,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   </div>
                   <div className="space-y-1.5 pt-1">
                     <label className="block text-[11px] font-semibold text-slate-700">División del gasto entre ambos:</label>
-                    <div className="grid grid-cols-3 gap-1.5 text-xs">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-xs">
                       {(['50_50', '60_40', '70_30', '100_user1', '100_user2', 'custom_percent'] as SplitType[]).map(st => (
                         <button key={st} type="button" onClick={() => setSplitType(st)}
-                          className={`py-1.5 px-2 rounded-lg font-semibold border text-center transition-all ${splitType === st ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
+                          className={`py-1.5 px-2 rounded-lg font-semibold border text-center transition-all truncate min-w-0 ${splitType === st ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
                         >
                           {st === '50_50' ? '50 / 50 (Mitad)' : st === '60_40' ? '60 / 40' : st === '70_30' ? '70 / 30' : st === '100_user1' ? `100% ${user1DisplayName}` : st === '100_user2' ? `100% ${user2DisplayName}` : 'Personalizado %'}
                         </button>
@@ -1037,91 +1240,157 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 </div>
               )}
 
-              {/* Fecha */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Fecha del Gasto *</label>
-                <input
-                  id="field-fecha"
-                  type="date" value={fecha}
-                  onChange={(e) => { setFecha(e.target.value); if (formErrors.fecha) setFormErrors(p => ({ ...p, fecha: '' })); }}
-                  className={`w-full px-3 py-2 bg-slate-50 rounded-xl text-xs focus:ring-2 focus:outline-none border ${formErrors.fecha ? 'border-red-400 ring-1 ring-red-300' : 'border-slate-300 focus:ring-indigo-500'}`}
-                />
-                <FieldError msg={formErrors.fecha} />
-              </div>
+              {/* Fecha rápida: Hoy / Ayer / Otra */}
+              {(() => {
+                const todayIso = new Date().toISOString().split('T')[0];
+                const y = new Date();
+                y.setDate(y.getDate() - 1);
+                const yesterdayIso = y.toISOString().split('T')[0];
+                const isToday = !showCustomDate && fecha === todayIso;
+                const isYesterday = !showCustomDate && fecha === yesterdayIso;
+                return (
+                  <div className="space-y-2 min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-slate-700">Fecha del Gasto</label>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => { setShowCustomDate(false); setFecha(todayIso); }}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer ${isToday ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+                        >
+                          Hoy
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setShowCustomDate(false); setFecha(yesterdayIso); }}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer ${isYesterday ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+                        >
+                          Ayer
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowCustomDate((prev) => !prev)}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer ${showCustomDate || (!isToday && !isYesterday) ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+                        >
+                          Otra
+                        </button>
+                      </div>
+                    </div>
+                    {(showCustomDate || (!isToday && !isYesterday)) && (
+                      <input
+                        id="field-fecha"
+                        type="date"
+                        value={fecha}
+                        onChange={(e) => { setFecha(e.target.value); if (formErrors.fecha) setFormErrors(p => ({ ...p, fecha: '' })); }}
+                        className={`w-full min-w-0 max-w-full px-3 py-2 bg-slate-50 rounded-xl text-xs focus:ring-2 focus:outline-none border ${formErrors.fecha ? 'border-red-400 ring-1 ring-red-300' : 'border-slate-300 focus:ring-indigo-500'}`}
+                      />
+                    )}
+                    <FieldError msg={formErrors.fecha} />
+                  </div>
+                );
+              })()}
             </div>
           )}
 
-          {/* Cuenta / Billetera & Comprobante adjunto */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-            {wallets.length > 0 && !(tipoTransaccion === 'gasto' && (esCuotas || metodoPago === 'Crédito')) && (
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1">
-                  <Wallet className="w-3.5 h-3.5 text-[#6936F5]" />
-                  <span>Cuenta / Billetera impactada</span>
-                </label>
-                <select
-                  value={walletId}
-                  onChange={(e) => setWalletId(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="">Automática según medio de pago</option>
-                  {wallets.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.nombre} ({w.moneda})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+          {/* Más opciones (colapsable para modo rápido) */}
+          <div className="border-t border-slate-100 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowMoreOptions((prev) => !prev)}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors cursor-pointer"
+            >
+              <span>Más opciones (detalle, billetera, comprobante)</span>
+              <ChevronDown className={`w-4 h-4 transition-transform ${showMoreOptions ? 'rotate-180' : ''}`} />
+            </button>
 
-            <div className={wallets.length > 0 && !(tipoTransaccion === 'gasto' && (esCuotas || metodoPago === 'Crédito')) ? '' : 'sm:col-span-2'}>
-              <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1">
-                <Paperclip className="w-3.5 h-3.5 text-slate-500" />
-                <span>Comprobante / Ticket (opcional)</span>
-              </label>
-              {comprobanteUrl ? (
-                <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-purple-50 border border-purple-200 rounded-xl">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <img
-                      src={comprobanteUrl}
-                      alt="Comprobante"
-                      className="w-7 h-7 rounded-md object-cover border border-purple-200 shrink-0"
+            {showMoreOptions && (
+              <div className="pt-2.5 space-y-3 animate-in fade-in duration-150">
+                {tipoTransaccion === 'gasto' && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Descripción / Detalle (Opcional)</label>
+                    <input
+                      type="text"
+                      value={descripcion}
+                      onChange={(e) => setDescripcion(e.target.value)}
+                      placeholder="Ej: Compra semanal, promoción bancaria..."
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-indigo-500 focus:bg-white focus:outline-none transition-all"
                     />
-                    <span className="text-xs font-semibold text-[#6936F5] truncate">
-                      Ticket adjuntado
-                    </span>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={isScanningImage}
-                      onClick={() => applyScannedImageData(comprobanteUrl, 'image/jpeg', comprobanteUrl)}
-                      className="text-[11px] font-bold text-[#6936F5] hover:underline disabled:opacity-50 cursor-pointer"
-                    >
-                      {isScanningImage ? 'Leyendo...' : 'Autocompletar'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setComprobanteUrl('')}
-                      className="text-xs font-bold text-rose-600 hover:underline cursor-pointer"
-                    >
-                      Quitar
-                    </button>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {wallets.length > 0 && !(tipoTransaccion === 'gasto' && (esCuotas || metodoPago === 'Crédito')) && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1">
+                        <Wallet className="w-3.5 h-3.5 text-[#6936F5]" />
+                        <span>Cuenta / Billetera</span>
+                      </label>
+                      <select
+                        value={walletId}
+                        onChange={(e) => setWalletId(e.target.value)}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      >
+                        <option value="">Automática según medio de pago</option>
+                        {wallets.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.nombre} ({w.moneda})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div className={wallets.length > 0 && !(tipoTransaccion === 'gasto' && (esCuotas || metodoPago === 'Crédito')) ? '' : 'sm:col-span-2'}>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1">
+                      <Paperclip className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Comprobante / Ticket (opcional)</span>
+                    </label>
+                    {comprobanteUrl ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-purple-50 border border-purple-200 rounded-xl min-w-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <img
+                            src={comprobanteUrl}
+                            alt="Comprobante"
+                            className="w-7 h-7 rounded-md object-cover border border-purple-200 shrink-0"
+                          />
+                          <span className="text-xs font-semibold text-[#6936F5] truncate">
+                            Ticket adjuntado
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isScanningImage}
+                            onClick={() => applyScannedImageData(comprobanteUrl, 'image/jpeg', comprobanteUrl)}
+                            className="text-[11px] font-bold text-[#6936F5] hover:underline disabled:opacity-50 cursor-pointer"
+                          >
+                            {isScanningImage ? 'Leyendo...' : 'Autocompletar'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setComprobanteUrl('')}
+                            className="text-xs font-bold text-rose-600 hover:underline cursor-pointer"
+                          >
+                            Quitar
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <label className="w-full px-3 py-2 bg-slate-50 hover:bg-slate-100 border border-dashed border-slate-300 rounded-xl text-xs font-medium text-slate-600 flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
+                        <Paperclip className="w-3.5 h-3.5 text-slate-400" />
+                        <span>Adjuntar foto del ticket</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleReceiptFileChange}
+                          className="hidden"
+                        />
+                      </label>
+                    )}
                   </div>
                 </div>
-              ) : (
-                <label className="w-full px-3 py-2 bg-slate-50 hover:bg-slate-100 border border-dashed border-slate-300 rounded-xl text-xs font-medium text-slate-600 flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
-                  <Paperclip className="w-3.5 h-3.5 text-slate-400" />
-                  <span>Adjuntar foto del ticket</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleReceiptFileChange}
-                    className="hidden"
-                  />
-                </label>
-              )}
-            </div>
+              </div>
+            )}
           </div>
 
           {/* ─── FIX 3: Botón submit con estado y spinner ─────────────────── */}

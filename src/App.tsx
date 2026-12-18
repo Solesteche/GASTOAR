@@ -217,12 +217,15 @@ import {
   WalletTransfer
 } from './types';
 import { 
+  CATEGORY_CATALOG_VERSION,
   DEFAULT_BUDGETS, 
   DEFAULT_CATEGORY_COLORS, 
   DEFAULT_CATEGORY_MAP, 
   DEFAULT_COUPLE_PROFILE, 
   DEFAULT_GOALS, 
-  DEFAULT_TRANSACTIONS 
+  DEFAULT_TRANSACTIONS,
+  makeSubFavKey,
+  migrateLegacyCategoryData,
 } from './data/initialData';
 import { 
   INITIAL_USER_SUBSCRIPTIONS, 
@@ -813,63 +816,37 @@ export default function App() {
   const [categoryMap, setCategoryMap] = useState<CategoryMap>(() => {
     const ownerId = getStoredOwnerId();
     const saved = readScopedStorage<CategoryMap>(
-      'control_gastos_catmap_v6',
+      'control_gastos_catmap_v7',
       ownerId,
       DEFAULT_CATEGORY_MAP,
     );
-    try {
-        const parsed: CategoryMap = saved;
-        // Ensure "Salud" and "Cuidado Personal" are independent
-        if (!parsed['Salud']) {
-          parsed['Salud'] = DEFAULT_CATEGORY_MAP['Salud'];
-        }
-        if (!parsed['Cuidado Personal']) {
-          parsed['Cuidado Personal'] = DEFAULT_CATEGORY_MAP['Cuidado Personal'];
-        }
-        if (parsed['Salud & Cuidado Personal']) {
-          delete parsed['Salud & Cuidado Personal'];
-        }
+    if (!saved || Object.keys(saved).length === 0) return DEFAULT_CATEGORY_MAP;
+    const { categoryMap: migrated } = migrateLegacyCategoryData(saved);
+    return migrated;
+  });
 
-        // Ensure "Entretenimiento" is the standard category name
-        if (!parsed['Entretenimiento']) {
-          parsed['Entretenimiento'] = parsed['Entretenimiento, Ocio & Suscripciones'] || parsed['Entretenimiento & Ocio'] || parsed['Entretenimiento, Ocio & Salidas'] || DEFAULT_CATEGORY_MAP['Entretenimiento'];
-        }
-        delete parsed['Entretenimiento, Ocio & Suscripciones'];
-        delete parsed['Entretenimiento & Ocio'];
-        delete parsed['Entretenimiento, Ocio & Salidas'];
+  const [favoriteCategories, setFavoriteCategories] = useState<string[]>(() => {
+    const ownerId = getStoredOwnerId();
+    const saved = readScopedStorage<string[]>('control_gastos_fav_cats_v1', ownerId, []);
+    return Array.isArray(saved) ? saved : [];
+  });
 
-        // Ensure ONLY "Suscripciones & Plataformas" is established (Deduplicate)
-        if (!parsed['Suscripciones & Plataformas']) {
-          parsed['Suscripciones & Plataformas'] = parsed['Suscripciones y Plataformas'] || parsed['Suscripciones'] || DEFAULT_CATEGORY_MAP['Suscripciones & Plataformas'];
-        }
-        delete parsed['Suscripciones y Plataformas'];
-        delete parsed['Suscripciones'];
+  const [favoriteSubcategories, setFavoriteSubcategories] = useState<string[]>(() => {
+    const ownerId = getStoredOwnerId();
+    const saved = readScopedStorage<string[]>('control_gastos_fav_subs_v1', ownerId, []);
+    return Array.isArray(saved) ? saved : [];
+  });
 
-        // Ensure "Tecnología, Electrónica & Bazar" is established
-        if (!parsed['Tecnología, Electrónica & Bazar']) {
-          parsed['Tecnología, Electrónica & Bazar'] = parsed['Tecnología, Electro & Bazar'] || DEFAULT_CATEGORY_MAP['Tecnología, Electrónica & Bazar'];
-        }
-        delete parsed['Tecnología, Electro & Bazar'];
+  const [favoritePaymentMethods, setFavoritePaymentMethods] = useState<PaymentMethod[]>(() => {
+    const ownerId = getStoredOwnerId();
+    const saved = readScopedStorage<PaymentMethod[]>('control_gastos_fav_methods_v1', ownerId, []);
+    return Array.isArray(saved) ? saved : [];
+  });
 
-        // Remove Gimnasio and Streaming from Entretenimiento
-        Object.keys(parsed).forEach(cat => {
-          if (cat.toLowerCase().includes('entretenimiento')) {
-            parsed[cat] = parsed[cat].filter(sub => {
-              const s = sub.toLowerCase().trim();
-              if (s.includes('gimnasio') || s.includes('pádel') || s.includes('padel') || (s.includes('club') && s.includes('deport'))) {
-                return false;
-              }
-              if (s.includes('streaming') && (s.includes('video') || s.includes('musica') || s.includes('música'))) {
-                return false;
-              }
-              return true;
-            });
-          }
-        });
-
-        return parsed;
-    } catch {}
-    return saved;
+  const [favoriteCards, setFavoriteCards] = useState<string[]>(() => {
+    const ownerId = getStoredOwnerId();
+    const saved = readScopedStorage<string[]>('control_gastos_fav_cards_v1', ownerId, []);
+    return Array.isArray(saved) ? saved : [];
   });
 
   const [categoryColors, setCategoryColors] = useState<CategoryColors>(() => {
@@ -1123,6 +1100,7 @@ export default function App() {
 
   // UI States
   const [activeTab, setActiveTab] = useState<'dashboard' | 'transactions' | 'wallets' | 'installments' | 'card_alerts' | 'couple_balance' | 'budgets' | 'categories' | 'ai' | 'settlement' | 'goals' | 'subscriptions' | 'admin_subscriptions' | 'charts' | 'profile' | 'settings' | 'cashflow' | 'currency'>('dashboard');
+  const [cashFlowSubView, setCashFlowSubView] = useState<'overview' | 'calendar' | 'alerts'>('overview');
   const [isAdminAuthModalOpen, setIsAdminAuthModalOpen] = useState<boolean>(false);
 
   // Sync route path with activeTab if user accesses specific route
@@ -1144,7 +1122,7 @@ export default function App() {
       setActiveTab('admin_subscriptions');
     }
     else if (raw === 'transactions' || raw === 'gastos') setActiveTab('transactions');
-    else if (raw === 'cashflow' || raw === 'flujocaja' || raw === 'flujo') setActiveTab('cashflow');
+    else if (raw === 'cashflow' || raw === 'flujocaja' || raw === 'flujo' || raw === 'flujo-caja') setActiveTab('cashflow');
     else if (raw === 'currency' || raw === 'dolar' || raw === 'divisas') setActiveTab('currency');
     else if (raw === 'profile' || raw === 'perfil') setActiveTab('profile');
     else if (raw === 'settings' || raw === 'configuracion' || raw === 'ajustes') setActiveTab('settings');
@@ -1305,16 +1283,6 @@ export default function App() {
     [vencimientos]
   );
 
-  // ─── Servicio de Notificaciones Locales de Vencimientos (<48hs) ─────────────────
-  const {
-    urgentAlerts,
-    urgentCount,
-    checkNotifications: checkVencimientoNotifications,
-  } = useVencimientoNotifications({
-    vencimientos: activeVencimientos,
-    onShowToast: showToast,
-  });
-
   const appScheduledPayments = useMemo<ScheduledPayment[]>(() => {
     return (activeVencimientos || []).filter(v => !v.isPaid).map(v => ({
       id: v.id,
@@ -1327,6 +1295,12 @@ export default function App() {
     }));
   }, [activeVencimientos]);
 
+  const appWalletsInitialBalance = useMemo(() => {
+    return (wallets || [])
+      .filter(w => w.moneda !== 'USD')
+      .reduce((acc, w) => acc + (Number(w.saldoInicial) || 0), 0);
+  }, [wallets]);
+
   const appTotalIncome = useMemo(() => {
     return activeTransactions.filter(t => t.tipoTransaccion === 'ingreso').reduce((s, t) => s + Number(t.monto || 0), 0);
   }, [activeTransactions]);
@@ -1336,8 +1310,8 @@ export default function App() {
   }, [activeTransactions]);
 
   const appAvailableBalance = useMemo(() => {
-    return appTotalIncome - appTotalExpenses;
-  }, [appTotalIncome, appTotalExpenses]);
+    return Number((appWalletsInitialBalance + appTotalIncome - appTotalExpenses).toFixed(2));
+  }, [appWalletsInitialBalance, appTotalIncome, appTotalExpenses]);
 
   // Sync state to LocalStorage.
   // Real accounts are namespaced by user ID; demo data stays disposable/global.
@@ -1346,6 +1320,27 @@ export default function App() {
     if (!isAuthenticated || !currentUserAccount) return null;
     return currentUserAccount.id || currentUserAccount.email || null;
   }, [isDemoMode, isAuthenticated, currentUserAccount]);
+
+  // ─── Servicio de Notificaciones Locales y Push Proactivas ───────────────────
+  const {
+    permission: notifPermission,
+    settings: notifSettings,
+    isWebPushActive,
+    urgentAlerts,
+    urgentCount,
+    proactiveAlerts,
+    checkNotifications: checkVencimientoNotifications,
+    requestPermission: enableProactivePush,
+    disableProactivePush,
+    triggerTest: triggerPushTest,
+    updateSettings: updateNotifSettings,
+  } = useVencimientoNotifications({
+    vencimientos: activeVencimientos,
+    transactions: activeTransactions,
+    currentBalance: appAvailableBalance,
+    ownerKey: localStorageOwnerId || 'usuario',
+    onShowToast: showToast,
+  });
 
   // Persistir vencimientos por usuario; nunca compartir vencimientos entre cuentas.
   useEffect(() => {
@@ -1375,8 +1370,28 @@ export default function App() {
 
   useEffect(() => {
     if (!localStorageOwnerId) return;
-    writeScopedStorage('control_gastos_catmap_v6', localStorageOwnerId, categoryMap);
+    writeScopedStorage('control_gastos_catmap_v7', localStorageOwnerId, categoryMap);
   }, [categoryMap, localStorageOwnerId]);
+
+  useEffect(() => {
+    if (!localStorageOwnerId) return;
+    writeScopedStorage('control_gastos_fav_cats_v1', localStorageOwnerId, favoriteCategories);
+  }, [favoriteCategories, localStorageOwnerId]);
+
+  useEffect(() => {
+    if (!localStorageOwnerId) return;
+    writeScopedStorage('control_gastos_fav_subs_v1', localStorageOwnerId, favoriteSubcategories);
+  }, [favoriteSubcategories, localStorageOwnerId]);
+
+  useEffect(() => {
+    if (!localStorageOwnerId) return;
+    writeScopedStorage('control_gastos_fav_methods_v1', localStorageOwnerId, favoritePaymentMethods);
+  }, [favoritePaymentMethods, localStorageOwnerId]);
+
+  useEffect(() => {
+    if (!localStorageOwnerId) return;
+    writeScopedStorage('control_gastos_fav_cards_v1', localStorageOwnerId, favoriteCards);
+  }, [favoriteCards, localStorageOwnerId]);
 
   useEffect(() => {
     if (!localStorageOwnerId) return;
@@ -1420,6 +1435,9 @@ export default function App() {
         const target = event.data.url.replace(/^\/+/, '').toLowerCase();
         if (target.includes('vencimiento') || target.includes('card_alerts')) {
           setActiveTab('card_alerts');
+        } else if (target.includes('flujo-caja') || target.includes('cashflow')) {
+          setCashFlowSubView('calendar');
+          setActiveTab('cashflow');
         }
       }
     };
@@ -1537,9 +1555,34 @@ export default function App() {
         }
 
         if (data.categoryMap && Object.keys(data.categoryMap as object).length > 0) {
-          setCategoryMap(data.categoryMap as Record<string, string[]>);
+          const remoteVer = Number(data.categoryCatalogVersion || 0);
+          if (remoteVer < CATEGORY_CATALOG_VERSION) {
+            const migrated = migrateLegacyCategoryData(
+              data.categoryMap as CategoryMap,
+              data.budgets && typeof data.budgets === 'object' ? (data.budgets as Budgets) : undefined
+            );
+            setCategoryMap(migrated.categoryMap);
+            if (migrated.didMigrate && migrated.budgets) {
+              setBudgets(migrated.budgets);
+            }
+          } else {
+            setCategoryMap(data.categoryMap as Record<string, string[]>);
+          }
         } else {
           setCategoryMap(DEFAULT_CATEGORY_MAP);
+        }
+
+        if (Array.isArray(data.favoriteCategories)) {
+          setFavoriteCategories(data.favoriteCategories.filter((x): x is string => typeof x === 'string'));
+        }
+        if (Array.isArray(data.favoriteSubcategories)) {
+          setFavoriteSubcategories(data.favoriteSubcategories.filter((x): x is string => typeof x === 'string'));
+        }
+        if (Array.isArray(data.favoritePaymentMethods)) {
+          setFavoritePaymentMethods(data.favoritePaymentMethods.filter((x): x is PaymentMethod => typeof x === 'string'));
+        }
+        if (Array.isArray(data.favoriteCards)) {
+          setFavoriteCards(data.favoriteCards.filter((x): x is string => typeof x === 'string'));
         }
 
         if (data.categoryColors && Object.keys(data.categoryColors as object).length > 0) {
@@ -1555,14 +1598,19 @@ export default function App() {
           data.budgets && typeof data.budgets === 'object'
             ? (data.budgets as Budgets)
             : { categories: {}, subcategories: {} };
-        setBudgets((prev) => {
-          const roomBudgets = latestCoupleRoomRef.current?.sharedBudgets;
-          const withRoom =
-            roomBudgets && hasMeaningfulBudgets(roomBudgets)
-              ? mergeBudgetsForRoom(prev, roomBudgets).merged
-              : prev;
-          return mergeBudgetsForRoom(withRoom, remoteAppBudgets).merged;
-        });
+        const shouldSkipLegacyBudgetMerge =
+          Number(data.categoryCatalogVersion || 0) < CATEGORY_CATALOG_VERSION &&
+          Boolean(data.categoryMap && Object.keys(data.categoryMap as object).length > 0);
+        if (!shouldSkipLegacyBudgetMerge) {
+          setBudgets((prev) => {
+            const roomBudgets = latestCoupleRoomRef.current?.sharedBudgets;
+            const withRoom =
+              roomBudgets && hasMeaningfulBudgets(roomBudgets)
+                ? mergeBudgetsForRoom(prev, roomBudgets).merged
+                : prev;
+            return mergeBudgetsForRoom(withRoom, remoteAppBudgets).merged;
+          });
+        }
 
         if (data.profile) {
           const remoteProf = data.profile as CoupleProfile;
@@ -1735,6 +1783,9 @@ export default function App() {
           transactions, categoryMap, categoryColors, budgets, profile,
           settlementHistory, goals, subscriptions, vencimientos,
           wallets, walletTransfers, cardConfigs,
+          favoriteCategories, favoriteSubcategories,
+          favoritePaymentMethods, favoriteCards,
+          categoryCatalogVersion: CATEGORY_CATALOG_VERSION,
         } as any);
         setCloudSyncStatus('synced');
       } catch {
@@ -1756,6 +1807,10 @@ export default function App() {
     wallets,
     walletTransfers,
     cardConfigs,
+    favoriteCategories,
+    favoriteSubcategories,
+    favoritePaymentMethods,
+    favoriteCards,
     isAuthenticated,
     currentUserAccount?.email,
     activeUserId,
@@ -2366,7 +2421,7 @@ export default function App() {
       const isExpenseNow = nextTipoTransaccion !== 'ingreso';
       const nextTipo = txData.tipo || existing?.tipo || 'individual';
       const isParejaNow = nextTipo === 'pareja';
-      const validExpenseCat = Object.keys(categoryMap).find(c => c !== 'Ingresos') || 'Alimentación & Bebidas';
+      const validExpenseCat = Object.keys(categoryMap).find(c => c !== 'Ingresos') || 'Alimentación';
       const nextCategoria = isExpenseNow
         ? (txData.categoria && txData.categoria !== 'Ingresos' ? txData.categoria : validExpenseCat)
         : 'Ingresos';
@@ -2671,6 +2726,8 @@ export default function App() {
       delete next[catName];
       return next;
     });
+    setFavoriteCategories(prev => prev.filter(c => c !== catName));
+    setFavoriteSubcategories(prev => prev.filter(k => !k.startsWith(`${catName}::`)));
     showToast(`Categoría "${catName}" eliminada`, 'info');
   };
 
@@ -2679,7 +2736,133 @@ export default function App() {
       ...prev,
       [catName]: (prev[catName] || []).filter(s => s !== subcatName),
     }));
+    const favKey = makeSubFavKey(catName, subcatName);
+    setFavoriteSubcategories(prev => prev.filter(k => k !== favKey));
     showToast(`Subcategoría eliminada`, 'info');
+  };
+
+  const handleToggleFavoriteCategory = (catName: string) => {
+    setFavoriteCategories(prev => {
+      const exists = prev.includes(catName);
+      showToast(
+        exists ? `"${catName}" quitada de favoritas` : `"${catName}" marcada como favorita`,
+        'info'
+      );
+      return exists ? prev.filter(c => c !== catName) : [...prev, catName];
+    });
+  };
+
+  const handleToggleFavoriteSubcategory = (catName: string, subcatName: string) => {
+    const key = makeSubFavKey(catName, subcatName);
+    setFavoriteSubcategories(prev => {
+      const exists = prev.includes(key);
+      showToast(
+        exists ? `"${subcatName}" quitada de favoritas` : `"${subcatName}" marcada como favorita`,
+        'info'
+      );
+      return exists ? prev.filter(k => k !== key) : [...prev, key];
+    });
+  };
+
+  const handleToggleFavoritePaymentMethod = (method: PaymentMethod) => {
+    setFavoritePaymentMethods(prev => {
+      const exists = prev.includes(method);
+      showToast(
+        exists ? `"${method}" quitado de favoritos` : `"${method}" marcado como favorito`,
+        'info'
+      );
+      return exists ? prev.filter(m => m !== method) : [...prev, method];
+    });
+  };
+
+  const handleToggleFavoriteCard = (cardName: string) => {
+    const trimmed = cardName.trim();
+    if (!trimmed) return;
+    setFavoriteCards(prev => {
+      const exists = prev.includes(trimmed);
+      showToast(
+        exists ? `"${trimmed}" quitada de favoritas` : `"${trimmed}" marcada como favorita`,
+        'info'
+      );
+      return exists ? prev.filter(c => c !== trimmed) : [...prev, trimmed];
+    });
+  };
+
+  const handleResetDefaultCategories = () => {
+    setCategoryMap(DEFAULT_CATEGORY_MAP);
+    setCategoryColors(prev => ({ ...prev, ...DEFAULT_CATEGORY_COLORS }));
+    setFavoriteCategories(prev => prev.filter(c => c in DEFAULT_CATEGORY_MAP));
+    setFavoriteSubcategories(prev =>
+      prev.filter(k => {
+        const idx = k.indexOf('::');
+        if (idx <= 0) return false;
+        const c = k.slice(0, idx);
+        const s = k.slice(idx + 2);
+        return Boolean(DEFAULT_CATEGORY_MAP[c]?.includes(s));
+      })
+    );
+    showToast('Catálogo simplificado restaurado (8 categorías)', 'success');
+  };
+
+  const handleRenameCategory = (oldName: string, newName: string) => {
+    const trimmed = newName.trim();
+    if (!trimmed || trimmed === oldName || !categoryMap[oldName] || categoryMap[trimmed]) return;
+    setCategoryMap(prev => {
+      const next: CategoryMap = {};
+      (Object.entries(prev) as [string, string[]][]).forEach(([k, v]) => {
+        next[k === oldName ? trimmed : k] = v;
+      });
+      return next;
+    });
+    setCategoryColors(prev => {
+      const next = { ...prev };
+      if (oldName in next) {
+        next[trimmed] = next[oldName];
+        delete next[oldName];
+      }
+      return next;
+    });
+    setFavoriteCategories(prev => prev.map(c => (c === oldName ? trimmed : c)));
+    setFavoriteSubcategories(prev =>
+      prev.map(k => (k.startsWith(`${oldName}::`) ? `${trimmed}::${k.slice(oldName.length + 2)}` : k))
+    );
+    setBudgets(prev => {
+      const nextCats = { ...(prev.categories || {}) };
+      if (oldName in nextCats) {
+        nextCats[trimmed] = nextCats[oldName];
+        delete nextCats[oldName];
+      }
+      return { ...prev, categories: nextCats, updatedAt: Date.now() };
+    });
+    setTransactions(prev => prev.map(tx => tx.categoria === oldName ? { ...tx, categoria: trimmed } : tx));
+    showToast(`Categoría renombrada a "${trimmed}"`, 'success');
+  };
+
+  const handleRenameSubcategory = (catName: string, oldSubName: string, newSubName: string) => {
+    const trimmed = newSubName.trim();
+    if (!trimmed || trimmed === oldSubName || !categoryMap[catName]) return;
+    if ((categoryMap[catName] || []).includes(trimmed)) return;
+    setCategoryMap(prev => ({
+      ...prev,
+      [catName]: (prev[catName] || []).map(s => (s === oldSubName ? trimmed : s)),
+    }));
+    const oldFavKey = makeSubFavKey(catName, oldSubName);
+    const newFavKey = makeSubFavKey(catName, trimmed);
+    setFavoriteSubcategories(prev => prev.map(k => (k === oldFavKey ? newFavKey : k)));
+    setBudgets(prev => {
+      const nextSubs = { ...(prev.subcategories || {}) };
+      if (oldSubName in nextSubs) {
+        nextSubs[trimmed] = nextSubs[oldSubName];
+        delete nextSubs[oldSubName];
+      }
+      return { ...prev, subcategories: nextSubs, updatedAt: Date.now() };
+    });
+    setTransactions(prev =>
+      prev.map(tx =>
+        tx.categoria === catName && tx.subcategoria === oldSubName ? { ...tx, subcategoria: trimmed } : tx
+      )
+    );
+    showToast(`Subcategoría renombrada a "${trimmed}"`, 'success');
   };
 
   const handleSettleDebt = (notes: string) => {
@@ -3285,11 +3468,27 @@ export default function App() {
             ? state.transactions as Transaction[]
             : [],
         );
-        setCategoryMap(
-          state.categoryMap && Object.keys(state.categoryMap as object).length > 0
-            ? state.categoryMap as CategoryMap
-            : DEFAULT_CATEGORY_MAP,
-        );
+        if (state.categoryMap && Object.keys(state.categoryMap as object).length > 0) {
+          const ver = Number(state.categoryCatalogVersion || 0);
+          if (ver < CATEGORY_CATALOG_VERSION) {
+            const migrated = migrateLegacyCategoryData(
+              state.categoryMap as CategoryMap,
+              state.budgets && typeof state.budgets === 'object' ? (state.budgets as Budgets) : undefined
+            );
+            setCategoryMap(migrated.categoryMap);
+            if (migrated.didMigrate && migrated.budgets) {
+              setBudgets(migrated.budgets);
+            }
+          } else {
+            setCategoryMap(state.categoryMap as CategoryMap);
+          }
+        } else {
+          setCategoryMap(DEFAULT_CATEGORY_MAP);
+        }
+        setFavoriteCategories(Array.isArray(state.favoriteCategories) ? state.favoriteCategories as string[] : []);
+        setFavoriteSubcategories(Array.isArray(state.favoriteSubcategories) ? state.favoriteSubcategories as string[] : []);
+        setFavoritePaymentMethods(Array.isArray(state.favoritePaymentMethods) ? state.favoritePaymentMethods as PaymentMethod[] : []);
+        setFavoriteCards(Array.isArray(state.favoriteCards) ? state.favoriteCards as string[] : []);
         setCategoryColors(
           state.categoryColors && Object.keys(state.categoryColors as object).length > 0
             ? {
@@ -3537,6 +3736,10 @@ export default function App() {
     setBudgets({ categories: {}, subcategories: {} });
     setCategoryMap(DEFAULT_CATEGORY_MAP);
     setCategoryColors(DEFAULT_CATEGORY_COLORS);
+    setFavoriteCategories([]);
+    setFavoriteSubcategories([]);
+    setFavoritePaymentMethods([]);
+    setFavoriteCards([]);
     setProfile(DEFAULT_COUPLE_PROFILE);
     setSubscriptions([]);
 
@@ -3870,11 +4073,21 @@ export default function App() {
         const state = existingCloudState || existingServerData || {};
         clearPreviousSessionData();
         setTransactions(Array.isArray(state.transactions) ? state.transactions as Transaction[] : []);
-        setCategoryMap(
-          state.categoryMap && Object.keys(state.categoryMap as object).length > 0
-            ? state.categoryMap as CategoryMap
-            : DEFAULT_CATEGORY_MAP,
-        );
+        if (state.categoryMap && Object.keys(state.categoryMap as object).length > 0) {
+          const ver = Number(state.categoryCatalogVersion || 0);
+          if (ver < CATEGORY_CATALOG_VERSION) {
+            const migrated = migrateLegacyCategoryData(state.categoryMap as CategoryMap);
+            setCategoryMap(migrated.categoryMap);
+          } else {
+            setCategoryMap(state.categoryMap as CategoryMap);
+          }
+        } else {
+          setCategoryMap(DEFAULT_CATEGORY_MAP);
+        }
+        setFavoriteCategories(Array.isArray(state.favoriteCategories) ? state.favoriteCategories as string[] : []);
+        setFavoriteSubcategories(Array.isArray(state.favoriteSubcategories) ? state.favoriteSubcategories as string[] : []);
+        setFavoritePaymentMethods(Array.isArray(state.favoritePaymentMethods) ? state.favoritePaymentMethods as PaymentMethod[] : []);
+        setFavoriteCards(Array.isArray(state.favoriteCards) ? state.favoriteCards as string[] : []);
         setCategoryColors(
           state.categoryColors && Object.keys(state.categoryColors as object).length > 0
             ? { ...(state.categoryColors as CategoryColors), ...DEFAULT_CATEGORY_COLORS }
@@ -3982,6 +4195,11 @@ export default function App() {
           transactions: [],
           categoryMap: DEFAULT_CATEGORY_MAP,
           categoryColors: DEFAULT_CATEGORY_COLORS,
+          favoriteCategories: [],
+          favoriteSubcategories: [],
+          favoritePaymentMethods: [],
+          favoriteCards: [],
+          categoryCatalogVersion: CATEGORY_CATALOG_VERSION,
           budgets: { categories: {}, subcategories: {} },
           profile: cleanProfile,
           settlementHistory: [],
@@ -4294,20 +4512,104 @@ export default function App() {
         />
 
         {/* Dashboard Main Container */}
-        <main className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-6 flex-1 w-full space-y-6">
-          
+        <main className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-5 sm:py-6 flex-1 w-full min-w-0 overflow-x-hidden space-y-6">
+          {/* Sub-navigation tabs for grouped sections */}
+          {(() => {
+            const subTabGroups: Array<{
+              tabs: Array<{ id: string; label: string; badge?: number; hasDot?: boolean }>;
+            }> = [
+              {
+                tabs: [
+                  { id: 'transactions', label: 'Todos' },
+                  { id: 'installments', label: 'Cuotas' },
+                  { id: 'couple_balance', label: 'Compartido', hasDot: debtInfo.debtAmount > 0 },
+                  { id: 'charts', label: 'Reportes' },
+                ],
+              },
+              {
+                tabs: [
+                  { id: 'budgets', label: 'Presupuesto' },
+                  { id: 'goals', label: 'Metas & Cajas' },
+                  { id: 'categories', label: 'Categorías' },
+                ],
+              },
+              {
+                tabs: [
+                  { id: 'cashflow', label: 'Flujo y Calendario' },
+                  { id: 'card_alerts', label: 'Vencimientos', badge: urgentCount > 0 ? urgentCount : undefined },
+                ],
+              },
+              {
+                tabs: [
+                  { id: 'wallets', label: 'Cuentas y Tarjetas' },
+                  { id: 'currency', label: 'Dólar & Divisas' },
+                ],
+              },
+            ];
+
+            const activeGroup = subTabGroups.find((group) =>
+              group.tabs.some((tab) => tab.id === activeTab)
+            );
+            if (!activeGroup) return null;
+
+            return (
+              <nav
+                aria-label="Subsecciones"
+                className="flex items-center gap-1 border-b border-slate-200/80 dark:border-purple-900/60 overflow-x-auto no-scrollbar -mb-2"
+              >
+                {activeGroup.tabs.map((tab) => {
+                  const isActive = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setActiveTab(tab.id as typeof activeTab)}
+                      className={`relative shrink-0 px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap transition-colors flex items-center gap-2 ${
+                        isActive
+                          ? 'text-purple-700 dark:text-purple-300'
+                          : 'text-slate-500 dark:text-purple-200/60 hover:text-slate-800 dark:hover:text-purple-100'
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      {tab.badge !== undefined && tab.badge > 0 && (
+                        <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-white bg-rose-500 rounded-md">
+                          {tab.badge}
+                        </span>
+                      )}
+                      {tab.hasDot && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                      )}
+                      {isActive && (
+                        <span className="absolute left-0 right-0 bottom-0 h-0.5 bg-purple-600 dark:bg-purple-400 rounded-t-full" />
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
+            );
+          })()}
+
           {/* TAB 0.5: WALLETS & ACCOUNT BALANCES */}
           {activeTab === 'wallets' && (
             <WalletsSection
               wallets={wallets}
               transfers={walletTransfers}
               transactions={activeTransactions}
+              cardConfigs={cardConfigs}
+              favoritePaymentMethods={favoritePaymentMethods}
+              favoriteCards={favoriteCards}
               onSaveWallets={(nextWallets) => {
                 setWallets(nextWallets);
               }}
               onSaveTransfers={(nextTransfers) => {
                 setWalletTransfers(nextTransfers);
               }}
+              onSaveCardConfigs={(configs) => {
+                setCardConfigs(configs);
+                showToast('Configuración de cierres y vencimientos guardada', 'success');
+              }}
+              onToggleFavoritePaymentMethod={handleToggleFavoritePaymentMethod}
+              onToggleFavoriteCard={handleToggleFavoriteCard}
               onSaveTransaction={handleSaveTransaction}
               onShowToast={(msg) => showToast(msg, 'success')}
             />
@@ -4323,6 +4625,7 @@ export default function App() {
                 setCardConfigs(configs);
                 showToast('Configuración de cierres y vencimientos guardada', 'success');
               }}
+              onOpenMyCards={() => setActiveTab('wallets')}
               onOpenImportModal={() => {
                 setImportDefaultMethod('Crédito');
                 setIsImportModalOpen(true);
@@ -4413,6 +4716,15 @@ export default function App() {
                   setActiveTab('transactions');
                 }}
                 onUpgradeToPro={() => setActiveTab('subscriptions')}
+                onAddSubcategory={handleAddSubcategory}
+                onRenameCategory={handleRenameCategory}
+                onRenameSubcategory={handleRenameSubcategory}
+                onDeleteSubcategory={handleDeleteSubcategory}
+                onOpenCategoryManager={() => setIsCategoryModalOpen(true)}
+                favoriteCategories={favoriteCategories}
+                favoriteSubcategories={favoriteSubcategories}
+                onToggleFavoriteCategory={handleToggleFavoriteCategory}
+                onToggleFavoriteSubcategory={handleToggleFavoriteSubcategory}
               />
             </div>
           )}
@@ -4422,12 +4734,17 @@ export default function App() {
             <CategoriesSection
               categoryMap={categoryMap}
               categoryColors={categoryColors}
+              favoriteCategories={favoriteCategories}
+              favoriteSubcategories={favoriteSubcategories}
               canManageCategories={canManageCategories}
               onUpgradePlan={() => setActiveTab('subscriptions')}
               onAddCategory={handleAddCategory}
               onAddSubcategory={handleAddSubcategory}
               onDeleteCategory={handleDeleteCategory}
               onDeleteSubcategory={handleDeleteSubcategory}
+              onToggleFavoriteCategory={handleToggleFavoriteCategory}
+              onToggleFavoriteSubcategory={handleToggleFavoriteSubcategory}
+              onResetDefaultCategories={handleResetDefaultCategories}
               onShowToast={showToast}
             />
           )}
@@ -4528,7 +4845,10 @@ export default function App() {
                 onAddVencimiento={handleAddVencimiento}
                 isPro={currentPlanId === 'pro_ai' || isAdmin || isDemoMode}
                 onUpgradeToPro={() => setActiveTab('subscriptions')}
-                onOpenCashFlowTab={() => setActiveTab('cashflow')}
+                onOpenCashFlowTab={(view) => {
+                  setCashFlowSubView(view || 'overview');
+                  setActiveTab('cashflow');
+                }}
                 onOpenVoiceModal={() => setIsAiModalOpen(true)}
                 onOpenImageModal={() => setIsImageModalOpen(true)}
                 onOpenProfileModal={() => setIsProfileModalOpen(true)}
@@ -4566,9 +4886,22 @@ export default function App() {
               transactions={activeTransactions}
               currentBalance={appAvailableBalance}
               scheduledPayments={appScheduledPayments}
+              vencimientos={activeVencimientos}
+              initialView={cashFlowSubView}
               isPro={currentPlanId === 'pro_ai' || isAdmin || isDemoMode}
               onUpgradePro={() => setActiveTab('subscriptions')}
               isDarkMode={isDarkMode}
+              ownerKey={localStorageOwnerId || 'usuario'}
+              pushState={{
+                permission: notifPermission,
+                settings: notifSettings,
+                isWebPushActive,
+                proactiveAlerts,
+                onEnablePush: enableProactivePush,
+                onDisablePush: disableProactivePush,
+                onTriggerTest: triggerPushTest,
+                onUpdateSettings: updateNotifSettings,
+              }}
             />
           )}
 
@@ -4728,6 +5061,7 @@ export default function App() {
           setTxModalInitialType('gasto');
           setIsTxModalOpen(true);
         }}
+        onOpenIncomeExpense={() => setIsIncomeModalOpen(true)}
         onToggleSidebar={() => setIsSidebarOpenMobile(prev => !prev)}
         hasDebt={debtInfo.debtAmount > 0}
         urgentVencimientosCount={urgentCount}
@@ -4774,6 +5108,11 @@ export default function App() {
         onDelete={handleDeleteTransaction}
         editingTransaction={editingTransaction}
         categoryMap={categoryMap}
+        favoriteCategories={favoriteCategories}
+        favoriteSubcategories={favoriteSubcategories}
+        favoritePaymentMethods={favoritePaymentMethods}
+        favoriteCards={favoriteCards}
+        onToggleFavoriteCard={handleToggleFavoriteCard}
         profile={profile}
         wallets={wallets}
         initialIsCuotas={initialIsCuotas}

@@ -14,19 +14,27 @@ import {
   ShieldCheck, 
   Tv, 
   ChevronRight,
-  HelpCircle
+  HelpCircle,
+  Star,
+  RotateCcw
 } from 'lucide-react';
 import { CategoryColors, CategoryMap } from '../types';
+import { makeSubFavKey } from '../data/initialData';
 
 interface CategoriesSectionProps {
   categoryMap: CategoryMap;
   categoryColors: CategoryColors;
+  favoriteCategories?: string[];
+  favoriteSubcategories?: string[];
   canManageCategories?: boolean;
   onUpgradePlan?: () => void;
   onAddCategory?: (name: string, color: string) => void;
   onAddSubcategory: (catName: string, subcatName: string) => void;
   onDeleteCategory: (catName: string) => void;
   onDeleteSubcategory: (catName: string, subcatName: string) => void;
+  onToggleFavoriteCategory?: (catName: string) => void;
+  onToggleFavoriteSubcategory?: (catName: string, subcatName: string) => void;
+  onResetDefaultCategories?: () => void;
   onShowToast?: (msg: string, type: 'success' | 'error' | 'info') => void;
 }
 
@@ -50,15 +58,21 @@ const COLOR_PALETTE = [
 export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
   categoryMap = {},
   categoryColors = {},
+  favoriteCategories = [],
+  favoriteSubcategories = [],
   canManageCategories = true,
   onUpgradePlan,
   onAddCategory,
   onAddSubcategory,
   onDeleteCategory,
   onDeleteSubcategory,
+  onToggleFavoriteCategory,
+  onToggleFavoriteSubcategory,
+  onResetDefaultCategories,
   onShowToast,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
+  const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
 
   // Modals
   const [isCatModalOpen, setIsCatModalOpen] = useState(false);
@@ -71,24 +85,56 @@ export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
   const [initialSubcat, setInitialSubcat] = useState('');
   const [newSubcatName, setNewSubcatName] = useState('');
 
+  const favCatSet = useMemo(() => new Set(favoriteCategories), [favoriteCategories]);
+  const favSubSet = useMemo(() => new Set(favoriteSubcategories), [favoriteSubcategories]);
+
   const categories = useMemo(() => Object.keys(categoryMap), [categoryMap]);
-  
+
   const totalSubcategories = useMemo(() => {
     return (Object.values(categoryMap) as string[][]).reduce((acc, subs) => acc + (Array.isArray(subs) ? subs.length : 0), 0);
   }, [categoryMap]);
 
-  // Filter categories and subcategories
-  const filteredCategories = useMemo(() => {
-    if (!searchTerm.trim()) return categories;
-    const q = searchTerm.toLowerCase();
+  const totalFavoritesCount = useMemo(() => {
+    const validCats = favoriteCategories.filter(c => c in categoryMap).length;
+    const validSubs = favoriteSubcategories.filter(key => {
+      const idx = key.indexOf('::');
+      if (idx <= 0) return false;
+      const cat = key.slice(0, idx);
+      const sub = key.slice(idx + 2);
+      return Boolean(categoryMap[cat]?.includes(sub));
+    }).length;
+    return validCats + validSubs;
+  }, [favoriteCategories, favoriteSubcategories, categoryMap]);
 
-    return categories.filter(cat => {
-      const nameMatch = cat.toLowerCase().includes(q);
+  // Filter categories and subcategories, keeping favorites at the top
+  const filteredCategories = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+
+    const filtered = categories.filter(cat => {
       const subs = categoryMap[cat] || [];
+      const hasFavSub = subs.some(s => favSubSet.has(makeSubFavKey(cat, s)));
+      const isFavCat = favCatSet.has(cat);
+
+      if (showFavoritesOnly && !isFavCat && !hasFavSub) return false;
+      if (!q) return true;
+
+      const nameMatch = cat.toLowerCase().includes(q);
       const subMatch = subs.some(s => s.toLowerCase().includes(q));
       return nameMatch || subMatch;
     });
-  }, [categories, categoryMap, searchTerm]);
+
+    return filtered.sort((a, b) => {
+      const aFavCat = favCatSet.has(a) ? 0 : 1;
+      const bFavCat = favCatSet.has(b) ? 0 : 1;
+      if (aFavCat !== bFavCat) return aFavCat - bFavCat;
+
+      const aHasFavSub = (categoryMap[a] || []).some(s => favSubSet.has(makeSubFavKey(a, s))) ? 0 : 1;
+      const bHasFavSub = (categoryMap[b] || []).some(s => favSubSet.has(makeSubFavKey(b, s))) ? 0 : 1;
+      if (aHasFavSub !== bHasFavSub) return aHasFavSub - bHasFavSub;
+
+      return categories.indexOf(a) - categories.indexOf(b);
+    });
+  }, [categories, categoryMap, searchTerm, showFavoritesOnly, favCatSet, favSubSet]);
 
   const handleOpenAddCategory = () => {
     if (!canManageCategories) {
@@ -163,18 +209,30 @@ export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
       {/* 1. UNIFIED TOP HEADER */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
         <div>
-          <p className="text-sm text-gray-400">Estructura contable</p>
-          <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Categorías y Subcategorías</h1>
+          <p className="text-sm text-gray-400 dark:text-purple-300/60">Estructura contable</p>
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-white tracking-tight">Categorías y Subcategorías</h1>
         </div>
 
         {canManageCategories ? (
           <div className="flex items-center gap-2 flex-wrap">
+            {onResetDefaultCategories && (
+              <button
+                type="button"
+                onClick={onResetDefaultCategories}
+                className="px-3 py-2 rounded-xl bg-white dark:bg-[#190731] hover:bg-slate-50 dark:hover:bg-purple-950/50 text-slate-600 dark:text-purple-200 border border-slate-200 dark:border-purple-900/50 font-semibold text-xs transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                title="Restaurar las 8 categorías simplificadas por defecto"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Base (8)</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => handleOpenAddSubcat()}
-              className="px-3.5 py-2 rounded-xl bg-white hover:bg-purple-50/50 text-slate-700 border border-slate-200 font-bold text-xs transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
+              className="px-3.5 py-2 rounded-xl bg-white dark:bg-[#190731] hover:bg-purple-50/50 dark:hover:bg-purple-950/50 text-slate-700 dark:text-purple-100 border border-slate-200 dark:border-purple-900/50 font-bold text-xs transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
             >
-              <Plus className="w-3.5 h-3.5 text-slate-500" />
+              <Plus className="w-3.5 h-3.5 text-slate-500 dark:text-purple-300" />
               <span>Nueva Subcategoría</span>
             </button>
 
@@ -227,7 +285,10 @@ export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
             <span>•</span>
             <span>{totalSubcategories} subrubros</span>
             <span>•</span>
-            <span>{canManageCategories ? 'Edición personalizada activa' : 'Catálogo oficial estándar'}</span>
+            <span className="inline-flex items-center gap-1 text-amber-200 font-semibold">
+              <Star className="w-3 h-3 fill-amber-300 text-amber-300" />
+              {totalFavoritesCount} favorita{totalFavoritesCount === 1 ? '' : 's'}
+            </span>
           </div>
         </div>
       </div>
@@ -253,115 +314,193 @@ export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
       )}
 
       {/* 3. REDUCED COMPACT FILTER BAR */}
-      <section className="bg-white rounded-3xl p-3.5 sm:p-4 shadow-xs border border-slate-200/80">
-        <div className="relative">
+      <section className="bg-white dark:bg-[#16072b] rounded-3xl p-3.5 sm:p-4 shadow-xs border border-slate-200/80 dark:border-purple-900/40 flex flex-col sm:flex-row sm:items-center gap-2.5">
+        <div className="relative flex-1">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
-            placeholder="Buscar categorías o subcategorías (Netflix, Supermercado, Expensas...)"
+            placeholder="Buscar categorías o subcategorías..."
             value={searchTerm}
             onChange={e => setSearchTerm(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#6936F5]/25"
+            className="w-full pl-9 pr-4 py-2 bg-slate-50 dark:bg-[#120524] border border-slate-200 dark:border-purple-900/50 rounded-xl text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#6936F5]/25"
           />
         </div>
+        <button
+          type="button"
+          onClick={() => setShowFavoritesOnly(prev => !prev)}
+          className={`shrink-0 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+            showFavoritesOnly
+              ? 'bg-amber-400/20 text-amber-800 dark:text-amber-300 border-amber-400/60 shadow-2xs'
+              : 'bg-slate-50 dark:bg-[#120524] text-slate-600 dark:text-purple-200 border-slate-200 dark:border-purple-900/50 hover:border-amber-300'
+          }`}
+        >
+          <Star className={`w-3.5 h-3.5 ${showFavoritesOnly ? 'fill-amber-400 text-amber-500' : 'text-amber-400'}`} />
+          <span>Solo favoritas ({totalFavoritesCount})</span>
+        </button>
       </section>
 
-      {/* 3. CATEGORIES GRID */}
-      <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {filteredCategories.map(cat => {
-          const subs = categoryMap[cat] || [];
-          const color = categoryColors[cat] || '#6F2EC5';
-          const isSubscriptions = cat === 'Suscripciones & Plataformas' || cat === 'Suscripciones y Plataformas' || cat === 'Suscripciones' || cat.toLowerCase().includes('suscrip');
-
-          return (
-            <div
-              key={cat}
-              className={`p-5 rounded-3xl border transition-all space-y-4 ${
-                isSubscriptions
-                  ? 'bg-gradient-to-br from-purple-50/40 via-white to-indigo-50/30 border-purple-300 shadow-xs'
-                  : 'bg-white border-slate-200/80 hover:border-purple-200 hover:shadow-xs'
-              }`}
+      {/* 3.5 EMPTY FAVORITES HINT */}
+      {filteredCategories.length === 0 ? (
+        <div className="rounded-3xl bg-white dark:bg-[#16072b] border border-slate-200/80 dark:border-purple-900/40 p-8 text-center space-y-2">
+          <Star className="w-7 h-7 text-amber-400 mx-auto" />
+          <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
+            {showFavoritesOnly ? 'Todavía no marcaste favoritas' : 'No hay categorías que coincidan'}
+          </p>
+          <p className="text-xs text-slate-500 dark:text-purple-200/60">
+            {showFavoritesOnly
+              ? 'Tocá la estrella en tus categorías o subcategorías más usadas para tenerlas a un toque al registrar gastos.'
+              : 'Probá con otra palabra o limpiá los filtros.'}
+          </p>
+          {showFavoritesOnly && (
+            <button
+              type="button"
+              onClick={() => setShowFavoritesOnly(false)}
+              className="mt-2 px-4 py-1.5 rounded-xl bg-[#6936F5] text-white text-xs font-bold cursor-pointer"
             >
-              {/* Category Header */}
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div
-                    className="w-3.5 h-3.5 rounded-full shrink-0 shadow-2xs"
-                    style={{ backgroundColor: color }}
-                  />
-                  <div className="min-w-0">
-                    <h3 className="font-extrabold text-sm sm:text-base text-slate-900 truncate flex items-center gap-2">
-                      <span>{cat}</span>
-                      {isSubscriptions && (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-[#6F2EC5] border border-purple-200">
-                          Digital & Streaming
-                        </span>
-                      )}
-                    </h3>
-                    <span className="text-[11px] text-slate-400 font-medium">
-                      {subs.length} subcategorías registradas
-                    </span>
+              Ver todas
+            </button>
+          )}
+        </div>
+      ) : (
+        /* 4. CATEGORIES GRID */
+        <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {filteredCategories.map(cat => {
+            const rawSubs = categoryMap[cat] || [];
+            const isFavCat = favCatSet.has(cat);
+            const sortedSubs = [...rawSubs].sort((a, b) => {
+              const aFav = favSubSet.has(makeSubFavKey(cat, a)) ? 0 : 1;
+              const bFav = favSubSet.has(makeSubFavKey(cat, b)) ? 0 : 1;
+              if (aFav !== bFav) return aFav - bFav;
+              return rawSubs.indexOf(a) - rawSubs.indexOf(b);
+            });
+            const visibleSubs = showFavoritesOnly && !isFavCat
+              ? sortedSubs.filter(s => favSubSet.has(makeSubFavKey(cat, s)))
+              : sortedSubs;
+            const color = categoryColors[cat] || '#6F2EC5';
+
+            return (
+              <div
+                key={cat}
+                className={`p-5 rounded-3xl border transition-all space-y-4 ${
+                  isFavCat
+                    ? 'bg-amber-50/30 dark:bg-[#1e0d2e] border-amber-300/80 dark:border-amber-500/40 shadow-xs'
+                    : 'bg-white dark:bg-[#16072b] border-slate-200/80 dark:border-purple-900/40 hover:border-purple-200 dark:hover:border-purple-700 hover:shadow-xs'
+                }`}
+              >
+                {/* Category Header */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
+                      className="w-3.5 h-3.5 rounded-full shrink-0 shadow-2xs"
+                      style={{ backgroundColor: color }}
+                    />
+                    <div className="min-w-0">
+                      <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white truncate">
+                        {cat}
+                      </h3>
+                      <span className="text-[11px] text-slate-400 dark:text-purple-200/60 font-medium">
+                        {rawSubs.length} subcategoría{rawSubs.length === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    {onToggleFavoriteCategory && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleFavoriteCategory(cat)}
+                        className={`p-1.5 rounded-xl transition-colors cursor-pointer ${
+                          isFavCat
+                            ? 'text-amber-500 bg-amber-100/80 dark:bg-amber-500/20'
+                            : 'text-slate-300 dark:text-purple-300/40 hover:text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-500/10'
+                        }`}
+                        title={isFavCat ? `Quitar ${cat} de favoritas` : `Marcar ${cat} como favorita`}
+                      >
+                        <Star className={`w-4 h-4 ${isFavCat ? 'fill-amber-400 text-amber-500' : ''}`} />
+                      </button>
+                    )}
+
+                    {canManageCategories && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenAddSubcat(cat)}
+                          className="p-1.5 rounded-xl text-slate-500 dark:text-purple-200/70 hover:text-[#6F2EC5] hover:bg-purple-50 dark:hover:bg-purple-950/50 transition-colors cursor-pointer"
+                          title={`Agregar subcategoría a ${cat}`}
+                        >
+                          <Plus className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCat(cat)}
+                          className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                          title={`Eliminar categoría ${cat}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
-                {canManageCategories && (
-                  <div className="flex items-center gap-1">
+                {/* Subcategories Chips */}
+                <div className="flex flex-wrap gap-1.5">
+                  {visibleSubs.map(sub => {
+                    const isFavSub = favSubSet.has(makeSubFavKey(cat, sub));
+                    return (
+                      <span
+                        key={sub}
+                        className={`group inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold border transition-all ${
+                          isFavSub
+                            ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-900 dark:text-amber-200 border-amber-300/80 dark:border-amber-500/40'
+                            : 'bg-slate-50 dark:bg-[#120524] hover:bg-slate-100 dark:hover:bg-purple-950/50 text-slate-700 dark:text-purple-100 border-slate-200/80 dark:border-purple-900/50'
+                        }`}
+                      >
+                        {onToggleFavoriteSubcategory && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleFavoriteSubcategory(cat, sub)}
+                            className={`transition-colors cursor-pointer -ml-0.5 ${
+                              isFavSub
+                                ? 'text-amber-500'
+                                : 'text-slate-300 dark:text-purple-300/40 hover:text-amber-500'
+                            }`}
+                            title={isFavSub ? `Quitar ${sub} de favoritas` : `Marcar ${sub} como favorita`}
+                          >
+                            <Star className={`w-3 h-3 ${isFavSub ? 'fill-amber-400 text-amber-500' : ''}`} />
+                          </button>
+                        )}
+                        <span>{sub}</span>
+                        {canManageCategories && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSub(cat, sub)}
+                            className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-600 transition-opacity cursor-pointer"
+                            title={`Eliminar subcategoría ${sub}`}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </span>
+                    );
+                  })}
+
+                  {canManageCategories && !showFavoritesOnly && (
                     <button
                       type="button"
                       onClick={() => handleOpenAddSubcat(cat)}
-                      className="p-1.5 rounded-xl text-slate-500 hover:text-[#6F2EC5] hover:bg-purple-50 transition-colors cursor-pointer"
-                      title={`Agregar subcategoría a ${cat}`}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-purple-50/70 dark:bg-purple-950/60 hover:bg-purple-100 dark:hover:bg-purple-900/60 text-[#6F2EC5] dark:text-purple-300 text-xs font-bold border border-purple-200/80 dark:border-purple-800/50 transition-all cursor-pointer"
                     >
-                      <Plus className="w-4 h-4" />
+                      <Plus className="w-3 h-3" />
+                      <span>Subcategoría</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteCat(cat)}
-                      className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                      title={`Eliminar categoría ${cat}`}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
-
-              {/* Subcategories Chips */}
-              <div className="flex flex-wrap gap-1.5">
-                {subs.map(sub => (
-                  <span
-                    key={sub}
-                    className="group inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold border border-slate-200/80 transition-all"
-                  >
-                    <span>{sub}</span>
-                    {canManageCategories && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteSub(cat, sub)}
-                        className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-600 transition-opacity cursor-pointer"
-                        title={`Eliminar subcategoría ${sub}`}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
-                  </span>
-                ))}
-
-                {canManageCategories && (
-                  <button
-                    type="button"
-                    onClick={() => handleOpenAddSubcat(cat)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-purple-50/70 hover:bg-purple-100 text-[#6F2EC5] text-xs font-bold border border-purple-200/80 transition-all cursor-pointer"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Subcategoría</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </section>
+            );
+          })}
+        </section>
+      )}
 
       {/* 4. ADD CATEGORY MODAL */}
       {isCatModalOpen && (

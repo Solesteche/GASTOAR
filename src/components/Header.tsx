@@ -248,110 +248,81 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
-          {/* Image Receipt Scanner Button (Desktop/Tablet) */}
-          {onOpenImageModal && (
-            <button
-              type="button"
-              onClick={onOpenImageModal}
-              title="Escanear comprobante / ticket con IA"
-              aria-label="Escanear comprobante con IA"
-              className="hidden md:flex w-10 h-10 rounded-xl bg-purple-50 hover:bg-purple-100 text-[#7928CA] transition-all items-center justify-center border border-purple-200/80 cursor-pointer shadow-2xs active:scale-95 group"
-            >
-              <Camera className="w-4.5 h-4.5 text-[#7928CA] group-hover:scale-110 transition-transform" />
-            </button>
-          )}
-
-          {/* Voice Expense Button with Smart AI Categorization (Desktop/Tablet only; mobile has bottom bar mic) */}
-          {onOpenAiModal && (
-            <button
-              type="button"
-              onClick={onOpenAiModal}
-              title="Gasto por voz con IA"
-              aria-label="Gasto por voz con IA"
-              className="hidden md:flex w-10 h-10 rounded-xl bg-purple-50 hover:bg-purple-100 text-[#7928CA] transition-all items-center justify-center border border-purple-200/80 cursor-pointer shadow-2xs active:scale-95 group"
-            >
-              <Mic className="w-4.5 h-4.5 text-[#7928CA] group-hover:scale-110 transition-transform" />
-            </button>
-          )}
-
-          {/* Quick Action Buttons for Gasto & Ingreso */}
-          <div id="tour-add-expense-desktop" data-tour="tour-add-expense" className="hidden md:flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleOpenGasto}
-              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#F95420] via-[#FF6B3D] to-[#FA541C] hover:from-[#E04412] hover:to-[#F95420] text-white font-bold text-xs shadow-md shadow-orange-500/25 transition-all flex items-center gap-1.5 active:scale-95 cursor-pointer"
-              title="Registrar nuevo gasto"
-            >
-              <ArrowUpRight className="w-4 h-4 stroke-[2.5]" />
-              <span>Gasto</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleOpenIngreso}
-              className="px-3 py-2 rounded-xl bg-purple-50 hover:bg-purple-100 text-[#6F2EC5] border border-purple-200/90 font-bold text-xs transition-all flex items-center gap-1.5 active:scale-95 cursor-pointer"
-              title="Registrar nuevo ingreso"
-            >
-              <ArrowDownLeft className="w-3.5 h-3.5 stroke-[2.5]" />
-              <span>Ingreso</span>
-            </button>
-          </div>
-
-          {/* Quick Add Button with Dropdown (Mobile / Compact) */}
+          {/* Unified "+ Registrar" Button with Dropdown (Desktop & Mobile) */}
           {onOpenTransactionModal && (
-            <div className="relative md:hidden" ref={addMenuRef}>
-              <div className="flex items-center">
-                <button
-                  id="tour-add-expense"
-                  data-tour="tour-add-expense"
-                  type="button"
-                  onClick={() => setShowAddMenu(prev => !prev)}
-                  title="Registrar Gasto o Ingreso"
-                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-r from-[#F95420] via-[#FF6B3D] to-[#FA541C] hover:from-[#E04412] hover:to-[#F95420] active:scale-95 text-white font-bold transition-all flex items-center justify-center shadow-md shadow-orange-500/25 cursor-pointer"
-                  aria-expanded={showAddMenu}
-                  aria-haspopup="true"
-                >
-                  <Plus className="w-5 h-5 stroke-[2.8]" />
-                </button>
-              </div>
+            <div className="relative" ref={addMenuRef}>
+              <button
+                id="tour-add-expense"
+                data-tour="tour-add-expense"
+                type="button"
+                onClick={() => setShowAddMenu(prev => !prev)}
+                title="Registrar gasto, ingreso, voz o foto"
+                className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl bg-gradient-to-r from-[#F95420] via-[#FF6B3D] to-[#FA541C] hover:from-[#E04412] hover:to-[#F95420] active:scale-95 text-white font-bold text-xs transition-all flex items-center justify-center gap-1.5 shadow-md shadow-orange-500/25 cursor-pointer"
+                aria-expanded={showAddMenu}
+                aria-haspopup="true"
+                aria-label="Registrar movimiento"
+              >
+                <Plus className={`w-4.5 h-4.5 stroke-[2.8] transition-transform ${showAddMenu ? 'rotate-45' : ''}`} />
+                <span className="hidden sm:inline">Registrar</span>
+              </button>
 
-              {/* Floating Menu for Gasto / Ingreso selection */}
               {showAddMenu && (
-                <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-xl border border-purple-100 py-1.5 z-50 animate-in fade-in zoom-in-95 duration-150">
-                  <div className="px-3 py-1.5 border-b border-purple-50 text-[10px] font-bold uppercase tracking-wider text-purple-900/50">
-                    Nueva Transacción
+                <div className="absolute right-0 mt-2 w-56 bg-white dark:bg-[#190731] rounded-2xl shadow-xl border border-purple-100 dark:border-purple-800/70 py-1.5 z-50 animate-in fade-in zoom-in-95 duration-150">
+                  <div className="px-3 py-1.5 border-b border-purple-50 dark:border-purple-900/40 text-[10px] font-bold uppercase tracking-wider text-purple-900/50 dark:text-purple-300/60">
+                    Nuevo registro
                   </div>
 
-                  {/* Option 1: Registrar Gasto */}
+                  {/* Option 1: Gasto manual */}
                   <button
                     type="button"
                     onClick={handleOpenGasto}
-                    className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-slate-700 hover:text-[#F95420] hover:bg-orange-50/70 flex items-center gap-2.5 transition-colors cursor-pointer"
+                    className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-slate-700 dark:text-slate-100 hover:text-[#F95420] hover:bg-orange-50/70 dark:hover:bg-orange-950/30 flex items-center gap-2.5 transition-colors cursor-pointer"
                   >
-                    <div className="w-7 h-7 rounded-lg bg-orange-100 text-[#F95420] flex items-center justify-center shrink-0">
+                    <div className="w-7 h-7 rounded-lg bg-orange-100 dark:bg-orange-900/50 text-[#F95420] flex items-center justify-center shrink-0">
                       <ArrowUpRight className="w-4 h-4" />
                     </div>
                     <div>
-                      <div className="leading-tight">Registrar Gasto</div>
+                      <div className="leading-tight">Gasto manual</div>
                       <div className="text-[10px] font-normal text-slate-400">Compra, cuotas o salida</div>
                     </div>
                   </button>
 
-                  {/* Option 2: Registrar Ingreso */}
+                  {/* Option 2: Ingreso */}
                   <button
                     type="button"
                     onClick={handleOpenIngreso}
-                    className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-slate-700 hover:text-[#7928CA] hover:bg-purple-50/70 flex items-center gap-2.5 transition-colors cursor-pointer"
+                    className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-slate-700 dark:text-slate-100 hover:text-[#7928CA] hover:bg-purple-50/70 dark:hover:bg-purple-900/30 flex items-center gap-2.5 transition-colors cursor-pointer"
                   >
-                    <div className="w-7 h-7 rounded-lg bg-purple-100 text-[#7928CA] flex items-center justify-center shrink-0">
+                    <div className="w-7 h-7 rounded-lg bg-purple-100 dark:bg-purple-900/50 text-[#7928CA] dark:text-purple-300 flex items-center justify-center shrink-0">
                       <ArrowDownLeft className="w-4 h-4" />
                     </div>
                     <div>
-                      <div className="leading-tight">Registrar Ingreso</div>
+                      <div className="leading-tight">Ingreso</div>
                       <div className="text-[10px] font-normal text-slate-400">Sueldo, freelance o cobro</div>
                     </div>
                   </button>
 
-                  {/* Option 3: Escanear Imagen / Ticket */}
+                  {/* Option 3: Por voz / audio */}
+                  {onOpenAiModal && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAddMenu(false);
+                        onOpenAiModal();
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-slate-700 dark:text-slate-100 hover:text-[#F95420] hover:bg-orange-50/60 dark:hover:bg-purple-900/30 flex items-center gap-2.5 transition-colors cursor-pointer border-t border-purple-50 dark:border-purple-900/40"
+                    >
+                      <div className="w-7 h-7 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                        <Mic className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <div className="leading-tight">Por voz / audio</div>
+                        <div className="text-[10px] font-normal text-slate-400">Dictar o subir nota</div>
+                      </div>
+                    </button>
+                  )}
+
+                  {/* Option 4: Escanear Foto / Ticket */}
                   {onOpenImageModal && (
                     <button
                       type="button"
@@ -359,13 +330,13 @@ export const Header: React.FC<HeaderProps> = ({
                         setShowAddMenu(false);
                         onOpenImageModal();
                       }}
-                      className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-slate-700 hover:text-[#6936F5] hover:bg-purple-50/70 flex items-center gap-2.5 transition-colors cursor-pointer border-t border-purple-50"
+                      className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-slate-700 dark:text-slate-100 hover:text-[#6936F5] hover:bg-purple-50/70 dark:hover:bg-purple-900/30 flex items-center gap-2.5 transition-colors cursor-pointer"
                     >
-                      <div className="w-7 h-7 rounded-lg bg-indigo-100 text-[#6936F5] flex items-center justify-center shrink-0">
+                      <div className="w-7 h-7 rounded-lg bg-indigo-100 dark:bg-indigo-900/50 text-[#6936F5] dark:text-indigo-300 flex items-center justify-center shrink-0">
                         <Camera className="w-4 h-4" />
                       </div>
                       <div>
-                        <div className="leading-tight">Escanear Imagen</div>
+                        <div className="leading-tight">Por foto / ticket</div>
                         <div className="text-[10px] font-normal text-slate-400">Ticket, MP, MODO o VEP</div>
                       </div>
                     </button>

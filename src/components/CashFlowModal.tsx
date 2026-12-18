@@ -22,6 +22,8 @@ import {
 import { Transaction, Vencimiento } from '../types';
 import { CashFlowEngine, ScheduledPayment, CashFlowProjection, DayProjection } from '../CashFlowEngine';
 import { formatCurrency } from '../utils/formatters';
+import { TensionCalendarView } from './TensionCalendarView';
+import { getNotificationSettings } from '../services/localNotificationService';
 
 interface CashFlowModalProps {
   isOpen: boolean;
@@ -44,6 +46,7 @@ export const CashFlowModal: React.FC<CashFlowModalProps> = ({
   onUpgradeToPro,
   onNavigateToVencimientos,
 }) => {
+  const [modalView, setModalView] = useState<'timeline' | 'calendar'>('timeline');
   const [daysAhead, setDaysAhead] = useState<number>(30);
   const [activeFilter, setActiveFilter] = useState<'all' | 'critical' | 'paydays' | 'scheduled'>('all');
   const [customScheduled, setCustomScheduled] = useState<ScheduledPayment[]>([]);
@@ -57,21 +60,19 @@ export const CashFlowModal: React.FC<CashFlowModalProps> = ({
   const [newCategory, setNewCategory] = useState('Servicios');
   const [newEmoji, setNewEmoji] = useState('📅');
 
-  // Convert real vencimientos from the app + user custom scheduled payments
+  const notifSettings = useMemo(() => getNotificationSettings(), [isOpen]);
+
+  // Convert real vencimientos + cuotas pendientes + user custom scheduled payments
   const allScheduledPayments = useMemo<ScheduledPayment[]>(() => {
-    const fromVencimientos = CashFlowEngine.vencimientosToScheduled(
-      vencimientos.map(v => ({
-        id: v.id,
-        icon: v.icon || '📄',
-        title: v.title,
-        cat: v.cat || 'General',
-        amount: v.amount,
-        dueDate: v.dueDate,
-        isPaid: v.isPaid,
-      }))
-    );
-    return [...fromVencimientos, ...customScheduled];
-  }, [vencimientos, customScheduled]);
+    return CashFlowEngine.collectAllCommitments(transactions, vencimientos, customScheduled);
+  }, [transactions, vencimientos, customScheduled]);
+
+  const safeToSpend = useMemo(() => {
+    return CashFlowEngine.calculateSafeToSpendToday(transactions, currentBalance, vencimientos, {
+      customPaydayDay: notifSettings.customPaydayDay,
+      extraScheduled: customScheduled,
+    });
+  }, [transactions, currentBalance, vencimientos, customScheduled, notifSettings.customPaydayDay]);
 
   // Run CashFlowEngine
   const projection: CashFlowProjection = useMemo(() => {
@@ -79,9 +80,10 @@ export const CashFlowModal: React.FC<CashFlowModalProps> = ({
       transactions,
       currentBalance,
       allScheduledPayments,
-      daysAhead
+      daysAhead,
+      notifSettings.customPaydayDay
     );
-  }, [transactions, currentBalance, allScheduledPayments, daysAhead]);
+  }, [transactions, currentBalance, allScheduledPayments, daysAhead, notifSettings.customPaydayDay]);
 
   if (!isOpen) return null;
 
@@ -184,30 +186,57 @@ export const CashFlowModal: React.FC<CashFlowModalProps> = ({
         {/* Modal Body */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-6">
 
-          {/* Controls: Horizon selector & Quick stats */}
+          {/* Controls: View switcher, Horizon selector & Quick stats */}
           <div className="flex items-center justify-between flex-wrap gap-3">
-            <div className="flex items-center gap-1.5 p-1 bg-slate-100 dark:bg-purple-950/60 rounded-2xl border border-slate-200/60 dark:border-purple-800/40">
-              <span className="text-xs font-bold text-slate-600 dark:text-purple-300 px-2 py-1">
-                Horizonte:
-              </span>
-              {[
-                { days: 7, label: '7 Días' },
-                { days: 15, label: '15 Días' },
-                { days: 30, label: '30 Días' },
-              ].map(opt => (
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-purple-950/60 rounded-2xl border border-slate-200/60 dark:border-purple-800/40">
                 <button
-                  key={opt.days}
                   type="button"
-                  onClick={() => setDaysAhead(opt.days)}
+                  onClick={() => setModalView('timeline')}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                    daysAhead === opt.days
+                    modalView === 'timeline'
                       ? 'bg-[#2E0854] text-white shadow-xs'
                       : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-purple-900/40'
                   }`}
                 >
-                  {opt.label}
+                  Evolución diaria
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => setModalView('calendar')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                    modalView === 'calendar'
+                      ? 'bg-[#2E0854] text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-purple-900/40'
+                  }`}
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                  <span>Calendario de tensión</span>
+                </button>
+              </div>
+
+              {modalView === 'timeline' && (
+                <div className="flex items-center gap-1.5 p-1 bg-slate-100 dark:bg-purple-950/60 rounded-2xl border border-slate-200/60 dark:border-purple-800/40">
+                  {[
+                    { days: 7, label: '7 Días' },
+                    { days: 15, label: '15 Días' },
+                    { days: 30, label: '30 Días' },
+                  ].map(opt => (
+                    <button
+                      key={opt.days}
+                      type="button"
+                      onClick={() => setDaysAhead(opt.days)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                        daysAhead === opt.days
+                          ? 'bg-[#2E0854] text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-purple-900/40'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -234,6 +263,21 @@ export const CashFlowModal: React.FC<CashFlowModalProps> = ({
                 </button>
               )}
             </div>
+          </div>
+
+          {/* Podés gastar hoy banner */}
+          <div className="p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div>
+              <span className="font-extrabold text-emerald-900 dark:text-emerald-200">
+                Podés gastar hoy: {ars(safeToSpend.dailySafeSpend)} / día
+              </span>
+              <span className="text-slate-600 dark:text-slate-300 ml-2 tabular-nums">
+                · Hasta {safeToSpend.nextPaydayLabel} ({safeToSpend.daysUntilPayday} días) · Compromisos: {ars(safeToSpend.committedTotal)}
+              </span>
+            </div>
+            <span className={`font-black tabular-nums ${safeToSpend.freeAvailable < 0 ? 'text-rose-600' : 'text-emerald-700 dark:text-emerald-300'}`}>
+              Libre: {safeToSpend.freeAvailable < 0 ? '-' : ''}{ars(Math.abs(safeToSpend.freeAvailable))}
+            </span>
           </div>
 
           {/* Quick Simulation Form Drawer */}
@@ -512,8 +556,19 @@ export const CashFlowModal: React.FC<CashFlowModalProps> = ({
             </div>
           )}
 
-          {/* Day-by-Day Forecast Timeline */}
-          <div className="space-y-3">
+          {modalView === 'calendar' ? (
+            <TensionCalendarView
+              transactions={transactions}
+              currentBalance={currentBalance}
+              vencimientos={vencimientos}
+              extraScheduled={customScheduled}
+              lowBalanceThreshold={notifSettings.lowBalanceThreshold}
+              customPaydayDay={notifSettings.customPaydayDay}
+            />
+          ) : (
+            <>
+              {/* Day-by-Day Forecast Timeline */}
+              <div className="space-y-3">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <h4 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-purple-100 flex items-center gap-2">
                 <Calendar className="w-4 h-4 text-purple-600" />
@@ -636,6 +691,8 @@ export const CashFlowModal: React.FC<CashFlowModalProps> = ({
               )}
             </div>
           </div>
+            </>
+          )}
 
         </div>
 

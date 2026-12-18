@@ -16,22 +16,41 @@ import {
   ArrowDownLeft,
   Copy,
   SlidersHorizontal,
+  CreditCard,
+  Star,
 } from 'lucide-react';
 import {
+  CreditCardConfig,
   Transaction,
   WalletAccount,
   WalletAccountType,
   WalletTransfer,
   PaymentMethod,
 } from '../types';
+import { BankCardSelect } from './BankCardSelect';
+
+const ALL_PAYMENT_METHODS: Array<{ id: PaymentMethod; label: string; hint: string }> = [
+  { id: 'Débito', label: 'Débito', hint: 'Tarjeta de débito' },
+  { id: 'Crédito', label: 'Crédito', hint: 'Tarjeta en 1 pago o cuotas' },
+  { id: 'Mercado Pago', label: 'Mercado Pago', hint: 'QR, link o dinero en cuenta' },
+  { id: 'Transferencia', label: 'Transferencia', hint: 'Banco o CBU/Alias' },
+  { id: 'Efectivo', label: 'Efectivo', hint: 'Billetes en mano' },
+  { id: 'Otro', label: 'Otro', hint: 'Otros medios' },
+];
 
 interface WalletsSectionProps {
   wallets: WalletAccount[];
   transfers: WalletTransfer[];
   transactions: Transaction[];
   usdRate?: number;
+  cardConfigs?: CreditCardConfig[];
+  favoritePaymentMethods?: PaymentMethod[];
+  favoriteCards?: string[];
   onSaveWallets: (wallets: WalletAccount[]) => void;
   onSaveTransfers: (transfers: WalletTransfer[]) => void;
+  onSaveCardConfigs?: (configs: CreditCardConfig[]) => void;
+  onToggleFavoritePaymentMethod?: (method: PaymentMethod) => void;
+  onToggleFavoriteCard?: (cardName: string) => void;
   onSaveTransaction?: (tx: Partial<Transaction>) => void;
   onShowToast?: (msg: string) => void;
 }
@@ -172,14 +191,77 @@ export const WalletsSection: React.FC<WalletsSectionProps> = ({
   transfers,
   transactions,
   usdRate = 1200,
+  cardConfigs = [],
+  favoritePaymentMethods = [],
+  favoriteCards = [],
   onSaveWallets,
   onSaveTransfers,
+  onSaveCardConfigs,
+  onToggleFavoritePaymentMethod,
+  onToggleFavoriteCard,
   onSaveTransaction,
   onShowToast,
 }) => {
+  const [activeView, setActiveView] = useState<'accounts' | 'cards'>('accounts');
+  const [isAddingCard, setIsAddingCard] = useState(false);
+  const [newCardName, setNewCardName] = useState('');
+  const [editingCardConfig, setEditingCardConfig] = useState<string | null>(null);
+  const [editCloseDay, setEditCloseDay] = useState('24');
+  const [editDueDay, setEditDueDay] = useState('6');
+  const [editLimit, setEditLimit] = useState('');
+
   const [search, setSearch] = useState('');
   const [currencyFilter, setCurrencyFilter] = useState<'ALL' | 'ARS' | 'USD'>('ALL');
   const [typeFilter, setTypeFilter] = useState<'ALL' | WalletAccountType>('ALL');
+
+  const knownCards = useMemo(() => {
+    const map = new Set<string>();
+    favoriteCards.forEach((c) => c && map.add(c));
+    cardConfigs.forEach((c) => c?.tarjetaNombre && map.add(c.tarjetaNombre));
+    transactions.forEach((tx) => {
+      if (!tx.deletedAt && tx.tarjetaNombre) map.add(tx.tarjetaNombre);
+    });
+    return Array.from(map).sort((a, b) => {
+      const af = favoriteCards.includes(a) ? 0 : 1;
+      const bf = favoriteCards.includes(b) ? 0 : 1;
+      if (af !== bf) return af - bf;
+      return a.localeCompare(b);
+    });
+  }, [favoriteCards, cardConfigs, transactions]);
+
+  const sortedPaymentMethods = useMemo(() => {
+    return [...ALL_PAYMENT_METHODS].sort((a, b) => {
+      const af = favoritePaymentMethods.indexOf(a.id);
+      const bf = favoritePaymentMethods.indexOf(b.id);
+      if (af !== -1 && bf !== -1) return af - bf;
+      if (af !== -1) return -1;
+      if (bf !== -1) return 1;
+      return ALL_PAYMENT_METHODS.indexOf(a) - ALL_PAYMENT_METHODS.indexOf(b);
+    });
+  }, [favoritePaymentMethods]);
+
+  const handleSaveCardDates = (cardName: string) => {
+    if (!onSaveCardConfigs) return;
+    const diaCierre = Math.min(31, Math.max(1, parseInt(editCloseDay, 10) || 24));
+    const diaVencimiento = Math.min(31, Math.max(1, parseInt(editDueDay, 10) || 6));
+    const limite = parseFloat(editLimit) || undefined;
+    const existingIdx = cardConfigs.findIndex(
+      (c) => c.tarjetaNombre.toLowerCase() === cardName.toLowerCase()
+    );
+    const next = [...cardConfigs];
+    const updated: CreditCardConfig = {
+      id: existingIdx >= 0 ? next[existingIdx].id : `card-${Date.now()}`,
+      tarjetaNombre: cardName,
+      diaCierre,
+      diaVencimiento,
+      limite,
+    };
+    if (existingIdx >= 0) next[existingIdx] = updated;
+    else next.push(updated);
+    onSaveCardConfigs(next);
+    setEditingCardConfig(null);
+    onShowToast?.(`Fechas de ${cardName} guardadas`);
+  };
 
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
   const [editingWallet, setEditingWallet] = useState<WalletAccount | null>(null);
@@ -523,36 +605,315 @@ export const WalletsSection: React.FC<WalletsSectionProps> = ({
   };
 
   return (
-    <div className="max-w-4xl mx-auto space-y-4 font-sans pb-16">
+    <div className="w-full min-w-0 max-w-4xl mx-auto space-y-4 font-sans pb-16 overflow-x-hidden">
       {/* Unified Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-        <div>
-          <p className="text-sm text-gray-400">Liquidez real por medio de pago</p>
-          <h1 className="text-2xl font-bold text-gray-900 tracking-tight">
-            Cuentas y Billeteras
+        <div className="min-w-0">
+          <p className="text-sm text-gray-400 dark:text-purple-300/60">Saldos, tarjetas y medios favoritos</p>
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-white tracking-tight">
+            Cuentas y Tarjetas
           </h1>
         </div>
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <button
-            type="button"
-            onClick={() => openTransferModal()}
-            disabled={wallets.length < 2}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs sm:text-sm font-semibold shadow-2xs transition-colors disabled:opacity-50"
-          >
-            <ArrowLeftRight className="w-4 h-4 text-[#6936F5]" />
-            <span>Transferir</span>
-          </button>
-          <button
-            type="button"
-            onClick={openNewWalletModal}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#6936F5] hover:bg-[#5b2bd9] text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Nueva Cuenta</span>
-          </button>
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
+          {activeView === 'accounts' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => openTransferModal()}
+                disabled={wallets.length < 2}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#190731] border border-slate-200 dark:border-purple-900/50 text-slate-700 dark:text-purple-100 hover:bg-slate-50 text-xs sm:text-sm font-semibold shadow-2xs transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                <ArrowLeftRight className="w-4 h-4 text-[#6936F5]" />
+                <span>Transferir</span>
+              </button>
+              <button
+                type="button"
+                onClick={openNewWalletModal}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#6936F5] hover:bg-[#5b2bd9] text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Nueva Cuenta</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setNewCardName('');
+                setIsAddingCard((prev) => !prev);
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#6936F5] hover:bg-[#5b2bd9] text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{isAddingCard ? 'Cerrar selector' : 'Agregar Tarjeta'}</span>
+            </button>
+          )}
         </div>
       </div>
 
+      {/* Internal View Switcher */}
+      <div className="flex items-center gap-1 overflow-x-auto no-scrollbar border-b border-slate-200/80 dark:border-purple-900/50">
+        <button
+          type="button"
+          onClick={() => setActiveView('accounts')}
+          className={`relative shrink-0 whitespace-nowrap px-3 sm:px-3.5 py-2.5 text-xs sm:text-sm font-bold transition-colors flex items-center gap-1.5 cursor-pointer ${
+            activeView === 'accounts'
+              ? 'text-[#6936F5] dark:text-purple-300'
+              : 'text-slate-500 dark:text-purple-200/60 hover:text-slate-800 dark:hover:text-purple-100'
+          }`}
+        >
+          <Wallet className="w-4 h-4 shrink-0" />
+          <span>Cuentas y Saldos</span>
+          {activeView === 'accounts' && (
+            <span className="absolute left-0 right-0 bottom-0 h-0.5 bg-[#6936F5] dark:bg-purple-400 rounded-t-full" />
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveView('cards')}
+          className={`relative shrink-0 whitespace-nowrap px-3 sm:px-3.5 py-2.5 text-xs sm:text-sm font-bold transition-colors flex items-center gap-1.5 cursor-pointer ${
+            activeView === 'cards'
+              ? 'text-[#6936F5] dark:text-purple-300'
+              : 'text-slate-500 dark:text-purple-200/60 hover:text-slate-800 dark:hover:text-purple-100'
+          }`}
+        >
+          <CreditCard className="w-4 h-4 shrink-0" />
+          <span>Mis Tarjetas y Medios</span>
+          {favoriteCards.length > 0 && (
+            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300">
+              <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-500" />
+              {favoriteCards.length}
+            </span>
+          )}
+          {activeView === 'cards' && (
+            <span className="absolute left-0 right-0 bottom-0 h-0.5 bg-[#6936F5] dark:bg-purple-400 rounded-t-full" />
+          )}
+        </button>
+      </div>
+
+      {activeView === 'cards' && (
+        <div className="space-y-4 min-w-0">
+          {/* Favorite Payment Methods */}
+          <section className="rounded-3xl bg-white dark:bg-[#16072b] border border-slate-200/80 dark:border-purple-900/40 p-4 sm:p-5 shadow-xs space-y-3 min-w-0 overflow-hidden">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Star className="w-4 h-4 fill-amber-400 text-amber-500 shrink-0" />
+                <span>Medios de pago favoritos</span>
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-purple-200/60">
+                Los que marques con estrella aparecen primero (y el primero queda preseleccionado) al registrar un gasto.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-3 gap-2.5 min-w-0">
+              {sortedPaymentMethods.map((m) => {
+                const isFav = favoritePaymentMethods.includes(m.id);
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => onToggleFavoritePaymentMethod?.(m.id)}
+                    className={`p-3 rounded-2xl border text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                      isFav
+                        ? 'bg-amber-50/70 dark:bg-amber-500/15 border-amber-300/80 dark:border-amber-500/40 shadow-2xs'
+                        : 'bg-slate-50/70 dark:bg-[#120524] border-slate-200/80 dark:border-purple-900/40 hover:border-amber-300/70'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">{m.label}</p>
+                      <p className="text-[11px] text-slate-500 dark:text-purple-200/60 truncate">{m.hint}</p>
+                    </div>
+                    <Star className={`w-4 h-4 shrink-0 ${isFav ? 'fill-amber-400 text-amber-500' : 'text-slate-300 dark:text-purple-300/40'}`} />
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* My Credit Cards */}
+          <section className="rounded-3xl bg-white dark:bg-[#16072b] border border-slate-200/80 dark:border-purple-900/40 p-4 sm:p-5 shadow-xs space-y-4 min-w-0 overflow-hidden">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0">
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <CreditCard className="w-4 h-4 text-[#6936F5] dark:text-purple-400 shrink-0" />
+                  <span>Mis tarjetas de crédito</span>
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-purple-200/60">
+                  Al registrar un gasto en Crédito solo se muestran tus favoritas; el resto de los 72 bancos queda oculto en &ldquo;+ Otra tarjeta&rdquo;.
+                </p>
+              </div>
+            </div>
+
+            {isAddingCard && (
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-purple-50/60 dark:bg-[#120524] border border-purple-200/80 dark:border-purple-800/50 space-y-3 min-w-0 overflow-hidden">
+                <BankCardSelect
+                  value={newCardName}
+                  onChange={setNewCardName}
+                  label="Buscar y agregar tarjeta a Mis favoritas"
+                  showQuickChips={false}
+                  favoriteCards={favoriteCards}
+                  onToggleFavoriteCard={onToggleFavoriteCard}
+                  defaultExpandedCatalog={true}
+                />
+                {newCardName.trim() && (
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!favoriteCards.includes(newCardName.trim())) {
+                          onToggleFavoriteCard?.(newCardName.trim());
+                        }
+                        setNewCardName('');
+                        setIsAddingCard(false);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-[#6936F5] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Star className="w-3.5 h-3.5 fill-amber-300 text-amber-300" />
+                      <span>Guardar como favorita</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {knownCards.length === 0 ? (
+              <div className="p-6 rounded-2xl bg-slate-50 dark:bg-[#120524] border border-dashed border-slate-200 dark:border-purple-900/50 text-center space-y-2">
+                <CreditCard className="w-7 h-7 text-slate-300 mx-auto" />
+                <p className="text-sm font-bold text-slate-700 dark:text-slate-100">Todavía no guardaste tarjetas</p>
+                <p className="text-xs text-slate-500 dark:text-purple-200/60">
+                  Tocá &ldquo;Agregar Tarjeta&rdquo; para elegir solo las 1 a 3 tarjetas que realmente usás.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 min-w-0">
+                {knownCards.map((cardName) => {
+                  const isFav = favoriteCards.includes(cardName);
+                  const cfg = cardConfigs.find(
+                    (c) => c.tarjetaNombre.toLowerCase() === cardName.toLowerCase()
+                  );
+                  const isEditing = editingCardConfig === cardName;
+                  return (
+                    <div
+                      key={cardName}
+                      className={`p-3.5 sm:p-4 rounded-2xl border transition-all space-y-3 min-w-0 overflow-hidden ${
+                        isFav
+                          ? 'bg-amber-50/40 dark:bg-[#1e0d2e] border-amber-300/80 dark:border-amber-500/40'
+                          : 'bg-slate-50/70 dark:bg-[#120524] border-slate-200/80 dark:border-purple-900/40'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#6936F5] to-[#4C1D95] text-white flex items-center justify-center shrink-0">
+                            <CreditCard className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-slate-900 dark:text-white truncate">{cardName}</p>
+                            <p className="text-[11px] text-slate-500 dark:text-purple-200/60">
+                              {cfg
+                                ? `Cierre día ${cfg.diaCierre} · Vence día ${cfg.diaVencimiento}`
+                                : 'Sin fecha de cierre configurada'}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {onToggleFavoriteCard && (
+                            <button
+                              type="button"
+                              onClick={() => onToggleFavoriteCard(cardName)}
+                              className={`p-1.5 rounded-xl transition-colors cursor-pointer ${
+                                isFav
+                                  ? 'text-amber-500 bg-amber-100/80 dark:bg-amber-500/20'
+                                  : 'text-slate-300 hover:text-amber-500'
+                              }`}
+                              title={isFav ? 'Quitar de favoritas' : 'Marcar como favorita'}
+                            >
+                              <Star className={`w-4 h-4 ${isFav ? 'fill-amber-400 text-amber-500' : ''}`} />
+                            </button>
+                          )}
+                          {onSaveCardConfigs && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isEditing) {
+                                  setEditingCardConfig(null);
+                                } else {
+                                  setEditingCardConfig(cardName);
+                                  setEditCloseDay(String(cfg?.diaCierre || 24));
+                                  setEditDueDay(String(cfg?.diaVencimiento || 6));
+                                  setEditLimit(cfg?.limite ? String(cfg.limite) : '');
+                                }
+                              }}
+                              className="p-1.5 rounded-xl text-slate-400 hover:text-[#6936F5] hover:bg-purple-50 dark:hover:bg-purple-950/50 transition-colors cursor-pointer"
+                              title="Configurar cierre y vencimiento"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {isEditing && (
+                        <div className="pt-2 border-t border-slate-200/80 dark:border-purple-900/40 grid grid-cols-2 sm:grid-cols-3 gap-2 min-w-0">
+                          <div className="min-w-0">
+                            <label className="block text-[10px] font-bold text-slate-500 dark:text-purple-200/70 mb-0.5">Día cierre</label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={31}
+                              value={editCloseDay}
+                              onChange={(e) => setEditCloseDay(e.target.value)}
+                              className="w-full min-w-0 px-2 py-1.5 rounded-lg bg-white dark:bg-[#190731] border border-slate-200 dark:border-purple-900/50 text-xs font-bold text-slate-800 dark:text-white"
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <label className="block text-[10px] font-bold text-slate-500 dark:text-purple-200/70 mb-0.5">Día vence</label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={31}
+                              value={editDueDay}
+                              onChange={(e) => setEditDueDay(e.target.value)}
+                              className="w-full min-w-0 px-2 py-1.5 rounded-lg bg-white dark:bg-[#190731] border border-slate-200 dark:border-purple-900/50 text-xs font-bold text-slate-800 dark:text-white"
+                            />
+                          </div>
+                          <div className="col-span-2 sm:col-span-1 min-w-0">
+                            <label className="block text-[10px] font-bold text-slate-500 dark:text-purple-200/70 mb-0.5">Límite ($)</label>
+                            <input
+                              type="number"
+                              value={editLimit}
+                              onChange={(e) => setEditLimit(e.target.value)}
+                              placeholder="Opcional"
+                              className="w-full min-w-0 px-2 py-1.5 rounded-lg bg-white dark:bg-[#190731] border border-slate-200 dark:border-purple-900/50 text-xs font-bold text-slate-800 dark:text-white"
+                            />
+                          </div>
+                          <div className="col-span-2 sm:col-span-3 flex items-center justify-end gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setEditingCardConfig(null)}
+                              className="px-3 py-1 rounded-lg text-xs font-semibold text-slate-500 hover:bg-slate-100 cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSaveCardDates(cardName)}
+                              className="px-3 py-1 rounded-lg text-xs font-bold bg-[#6936F5] text-white cursor-pointer"
+                            >
+                              Guardar
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {activeView === 'accounts' && (
+      <div className="space-y-4">
       {/* Unified Full-Width Purple Hero Card (Zero Circular Gauges) */}
       <div
         className="rounded-3xl p-6 sm:p-7 text-white shadow-sm relative overflow-hidden"
@@ -572,7 +933,7 @@ export const WalletsSection: React.FC<WalletsSectionProps> = ({
               Calculado automáticamente según saldo inicial, ingresos, gastos y transferencias propias
             </p>
           </div>
-          <div className="flex sm:flex-col items-start sm:items-end gap-3 sm:gap-1 text-right">
+          <div className="flex flex-wrap sm:flex-col items-start sm:items-end gap-x-5 gap-y-2 text-left sm:text-right shrink-0">
             <div>
               <span className="text-[11px] text-white/65 block">Pesos disponibles</span>
               <span className="text-base font-bold tabular-nums">
@@ -590,7 +951,7 @@ export const WalletsSection: React.FC<WalletsSectionProps> = ({
 
         {/* Thin Horizontal Orange Distribution Bar */}
         <div className="mt-5">
-          <div className="flex items-center justify-between text-[11px] text-white/75 mb-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-white/75 mb-1.5">
             <span>Composición Pesos ({summary.arsSharePct}%)</span>
             <span>Dólares valorizados a ${usdRate.toLocaleString('es-AR')} ({100 - summary.arsSharePct}%)</span>
           </div>
@@ -613,23 +974,23 @@ export const WalletsSection: React.FC<WalletsSectionProps> = ({
       </div>
 
       {/* Reduced Compact Filter Bar */}
-      <div className="bg-white rounded-3xl p-3.5 sm:p-4 shadow-xs border border-slate-200/80">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-          <div className="relative flex-1">
+      <div className="bg-white rounded-3xl p-3.5 sm:p-4 shadow-xs border border-slate-200/80 min-w-0 overflow-hidden">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 min-w-0">
+          <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar cuenta o alias/CBU..."
-              className="w-full pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200/80 rounded-xl text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#6936F5]/25 focus:border-[#6936F5]"
+              className="w-full min-w-0 pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200/80 rounded-xl text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#6936F5]/25 focus:border-[#6936F5]"
             />
           </div>
           <select
             value={currencyFilter}
             onChange={(e) => setCurrencyFilter(e.target.value as 'ALL' | 'ARS' | 'USD')}
             aria-label="Filtrar por moneda"
-            className="px-3 py-2 text-sm bg-slate-50 border border-slate-200/80 rounded-xl text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-[#6936F5]/25"
+            className="w-full sm:w-auto min-w-0 px-3 py-2 text-sm bg-slate-50 border border-slate-200/80 rounded-xl text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-[#6936F5]/25"
           >
             <option value="ALL">Todas las monedas</option>
             <option value="ARS">Solo ARS ($)</option>
@@ -639,7 +1000,7 @@ export const WalletsSection: React.FC<WalletsSectionProps> = ({
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value as 'ALL' | WalletAccountType)}
             aria-label="Filtrar por tipo de cuenta"
-            className="px-3 py-2 text-sm bg-slate-50 border border-slate-200/80 rounded-xl text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-[#6936F5]/25"
+            className="w-full sm:w-auto min-w-0 px-3 py-2 text-sm bg-slate-50 border border-slate-200/80 rounded-xl text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-[#6936F5]/25"
           >
             <option value="ALL">Todos los tipos</option>
             <option value="billetera_virtual">Billetera Virtual</option>
@@ -651,7 +1012,7 @@ export const WalletsSection: React.FC<WalletsSectionProps> = ({
       </div>
 
       {/* Wallet Accounts Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 min-w-0">
         {filteredWallets.map((w) => {
           const st = balanceMap.get(w.id) || {
             ingresos: 0,
@@ -666,7 +1027,7 @@ export const WalletsSection: React.FC<WalletsSectionProps> = ({
           return (
             <div
               key={w.id}
-              className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-2xs flex flex-col justify-between gap-4 hover:border-slate-300 transition-colors"
+              className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-2xs flex flex-col justify-between gap-4 hover:border-slate-300 transition-colors min-w-0 overflow-hidden"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
@@ -732,7 +1093,7 @@ export const WalletsSection: React.FC<WalletsSectionProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-end justify-between gap-3">
+              <div className="flex flex-wrap items-end justify-between gap-3">
                 <div className="min-w-0">
                   <div
                     className={`text-2xl font-extrabold tabular-nums tracking-tight ${
@@ -858,6 +1219,8 @@ export const WalletsSection: React.FC<WalletsSectionProps> = ({
           </div>
         )}
       </div>
+      </div>
+      )}
 
       {/* Create / Edit Wallet Modal */}
       {isAccountModalOpen && (

@@ -4,13 +4,15 @@ import {
   Edit3, Lightbulb, Plus, Settings2, ShieldCheck, Target, TrendingDown, TrendingUp,
   WalletCards, X, Sparkles, HelpCircle, Flame, Crown, RotateCcw, CheckSquare, Square,
   Info, ArrowUpRight, Zap, Search, Filter, LayoutGrid, List, ArrowUpDown, SlidersHorizontal,
-  FileText, Eye
+  FileText, Eye, Layers, FolderCog, Star
 } from 'lucide-react';
 import { Budgets, CategoryColors, CategoryMap, Transaction } from '../types';
 import { formatCurrency } from '../utils/formatters';
+import { makeSubFavKey } from '../data/initialData';
 import { BudgetComparisonView } from './BudgetComparisonView';
 import { InflationModeSection } from './InflationModeSection';
 import { BudgetInsightsSection } from './budget/BudgetInsightsSection';
+import { BudgetCategoryEditModal } from './budget/BudgetCategoryEditModal';
 import {
   InflationModeEngine,
   InflationSettings,
@@ -32,12 +34,21 @@ interface BudgetSectionProps {
   onUpdateBudgets?: (newBudgets: Budgets) => void;
   onSelectCategory?: (category: string) => void;
   onUpgradeToPro?: () => void;
+  onAddSubcategory?: (categoryName: string, subcatName: string) => void;
+  onRenameCategory?: (oldName: string, newName: string) => void;
+  onRenameSubcategory?: (categoryName: string, oldSubName: string, newSubName: string) => void;
+  onDeleteSubcategory?: (categoryName: string, subcatName: string) => void;
+  onOpenCategoryManager?: () => void;
+  favoriteCategories?: string[];
+  favoriteSubcategories?: string[];
+  onToggleFavoriteCategory?: (catName: string) => void;
+  onToggleFavoriteSubcategory?: (catName: string, subcatName: string) => void;
 }
 
 const DEFAULT_BUDGETS: Budgets = { categories: {}, subcategories: {} };
 type BudgetView = 'budget' | 'insights' | 'alerts' | 'projection' | 'comparison';
 type DisplayMode = 'list' | 'grid';
-type SortOption = 'risk' | 'spent' | 'percentage' | 'limit' | 'name';
+type SortOption = 'default' | 'risk' | 'spent' | 'percentage' | 'limit' | 'name';
 
 export const BudgetSection: React.FC<BudgetSectionProps> = ({
   budgets = DEFAULT_BUDGETS,
@@ -51,16 +62,28 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
   onUpdateBudgets,
   onSelectCategory,
   onUpgradeToPro,
+  onAddSubcategory,
+  onRenameCategory,
+  onRenameSubcategory,
+  onDeleteSubcategory,
+  onOpenCategoryManager,
+  favoriteCategories = [],
+  favoriteSubcategories = [],
+  onToggleFavoriteCategory,
+  onToggleFavoriteSubcategory,
 }) => {
   const [view, setView] = useState<BudgetView>('budget');
   const [displayMode, setDisplayMode] = useState<DisplayMode>('list');
-  const [sortBy, setSortBy] = useState<SortOption>('risk');
+  const [sortBy, setSortBy] = useState<SortOption>('default');
   const [editingCategory, setEditingCategory] = useState<string | null>(null);
-  const [quickValue, setQuickValue] = useState('');
+  const [expandedCategories, setExpandedCategories] = useState<Record<string, boolean>>({});
   const [projectionPercent, setProjectionPercent] = useState(budgets?.projectionGrowthPercent || 15);
   const [projectionSource, setProjectionSource] = useState<'current_budget' | 'real_expenses'>('current_budget');
   const [search, setSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState<'all' | 'with_limit' | 'risk' | 'no_limit'>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | 'favorites' | 'with_limit' | 'risk' | 'no_limit'>('all');
+
+  const favCatSet = useMemo(() => new Set(favoriteCategories), [favoriteCategories]);
+  const favSubSet = useMemo(() => new Set(favoriteSubcategories), [favoriteSubcategories]);
 
   // ─── Estado Modo Inflación IPC (Plan Pro) ──────────────────────────────────
   const [projectionSubTab, setProjectionSubTab] = useState<'ipc_pro' | 'standard'>('ipc_pro');
@@ -92,25 +115,65 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
     return map;
   }, [effectiveExpenses]);
 
-  const categories = useMemo(() => Array.from(new Set([...Object.keys(categoryMap), ...Object.keys(budgets.categories || {}), ...Object.keys(spending)])), [categoryMap, budgets.categories, spending]);
+  const subSpendingByCategory = useMemo(() => {
+    const map: Record<string, Record<string, number>> = {};
+    effectiveExpenses.forEach(tx => {
+      if (!tx.categoria || !tx.subcategoria) return;
+      if (!map[tx.categoria]) map[tx.categoria] = {};
+      map[tx.categoria][tx.subcategoria] = (map[tx.categoria][tx.subcategoria] || 0) + Number(tx.monto || 0);
+    });
+    return map;
+  }, [effectiveExpenses]);
+
+  const catalogOrderMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    Object.keys(categoryMap || {}).forEach((cat, idx) => {
+      map[cat] = idx;
+    });
+    return map;
+  }, [categoryMap]);
+
+  const categories = useMemo(() => {
+    const mapKeys = Object.keys(categoryMap || {});
+    const extras = Array.from(
+      new Set([...Object.keys(budgets.categories || {}), ...Object.keys(spending)])
+    )
+      .filter(c => !(c in catalogOrderMap))
+      .sort((a, b) => a.localeCompare(b));
+    return [...mapKeys, ...extras];
+  }, [categoryMap, catalogOrderMap, budgets.categories, spending]);
+
   const threshold = budgets.alertThresholdPercent || 80;
 
-  const rows = useMemo(() => categories.map(category => {
-    const limit = Number(budgets.categories?.[category] || 0);
+  const rows = useMemo(() => categories.map((category, idx) => {
+    const subs = categoryMap[category] || [];
+    const subSum = subs.reduce((acc, s) => acc + (Number(budgets.subcategories?.[s]) || 0), 0);
+    const rawCatLimit = Number(budgets.categories?.[category] || 0);
+    const limit = Math.max(rawCatLimit, subSum);
     const spent = Number(spending[category] || 0);
     const pct = limit > 0 ? Math.round((spent / limit) * 100) : 0;
     const status = limit <= 0 ? 'none' : pct >= 100 ? 'exceeded' : pct >= threshold ? 'warning' : 'ok';
+    const configuredSubCount = subs.filter(s => (Number(budgets.subcategories?.[s]) || 0) > 0).length;
+    const isFav = favCatSet.has(category);
+    const hasFavSub = subs.some(s => favSubSet.has(makeSubFavKey(category, s)));
     return {
       category,
+      orderIndex: catalogOrderMap[category] ?? (10000 + idx),
       limit,
+      rawCatLimit,
+      subSum,
       spent,
       pct,
       status,
       remaining: limit - spent,
       color: categoryColors[category] || '#7928CA',
-      subsCount: (categoryMap[category] || []).length
+      subs,
+      subsCount: subs.length,
+      configuredSubCount,
+      isFav,
+      hasFavSub,
     };
-  }), [categories, budgets.categories, spending, threshold, categoryColors, categoryMap]);
+  }), [categories, catalogOrderMap, budgets.categories, budgets.subcategories, spending, threshold, categoryColors, categoryMap, favCatSet, favSubSet]);
 
   const summary = useMemo(() => {
     const totalBudget = rows.reduce((s, r) => s + r.limit, 0);
@@ -134,14 +197,24 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
     return rows.some(r => r.limit > 0);
   }, [rows]);
 
+  // If user loads or saves a budget while previewing empty state, return automatically to active view
+  useEffect(() => {
+    if (hasActiveBudget && previewMode === 'empty') {
+      setPreviewMode('auto');
+    }
+  }, [budgets?.updatedAt]);
+
   const isBudgetEmpty = previewMode === 'empty' ? true : previewMode === 'active' ? false : !hasActiveBudget;
 
   const sortedAndFilteredRows = useMemo(() => {
     const list = rows.filter(r => {
       if (search.trim()) {
         const query = search.toLowerCase();
-        if (!r.category.toLowerCase().includes(query)) return false;
+        const catMatch = r.category.toLowerCase().includes(query);
+        const subMatch = r.subs.some(s => s.toLowerCase().includes(query));
+        if (!catMatch && !subMatch) return false;
       }
+      if (categoryFilter === 'favorites') return r.isFav || r.hasFavSub;
       if (categoryFilter === 'with_limit') return r.limit > 0;
       if (categoryFilter === 'risk') return r.status === 'warning' || r.status === 'exceeded';
       if (categoryFilter === 'no_limit') return r.limit <= 0;
@@ -149,15 +222,36 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
     });
 
     return list.sort((a, b) => {
+      if (sortBy === 'default') {
+        // Categories with entered budget FIRST (favorites first within each tier), preserving stable catalog order
+        const aHas = a.limit > 0 ? 0 : 1;
+        const bHas = b.limit > 0 ? 0 : 1;
+        if (aHas !== bHas) return aHas - bHas;
+        const aFav = a.isFav ? 0 : 1;
+        const bFav = b.isFav ? 0 : 1;
+        if (aFav !== bFav) return aFav - bFav;
+        return a.orderIndex - b.orderIndex;
+      }
       if (sortBy === 'risk') {
         const score = (r: typeof a) => (r.status === 'exceeded' ? 3 : r.status === 'warning' ? 2 : r.limit > 0 ? 1 : 0);
         const diff = score(b) - score(a);
         if (diff !== 0) return diff;
-        return b.pct - a.pct;
+        const pctDiff = b.pct - a.pct;
+        if (pctDiff !== 0) return pctDiff;
+        return a.orderIndex - b.orderIndex;
       }
-      if (sortBy === 'spent') return b.spent - a.spent;
-      if (sortBy === 'percentage') return b.pct - a.pct;
-      if (sortBy === 'limit') return b.limit - a.limit;
+      if (sortBy === 'spent') {
+        const diff = b.spent - a.spent;
+        return diff !== 0 ? diff : a.orderIndex - b.orderIndex;
+      }
+      if (sortBy === 'percentage') {
+        const diff = b.pct - a.pct;
+        return diff !== 0 ? diff : a.orderIndex - b.orderIndex;
+      }
+      if (sortBy === 'limit') {
+        const diff = b.limit - a.limit;
+        return diff !== 0 ? diff : a.orderIndex - b.orderIndex;
+      }
       return a.category.localeCompare(b.category);
     });
   }, [rows, search, categoryFilter, sortBy]);
@@ -177,10 +271,34 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
   }, [rows, projectionPercent, projectionSource, realByCategory]);
   const projectedTotal = projection.reduce((s, r) => s + r.projected, 0);
 
-  const saveQuick = () => {
-    if (!editingCategory || !onUpdateBudgets) return;
-    onUpdateBudgets({ ...budgets, categories: { ...(budgets.categories || {}), [editingCategory]: Math.max(0, Number(quickValue) || 0) } });
-    setEditingCategory(null);
+  const handleSaveCategoryAndSubcategories = (
+    categoryName: string,
+    calculatedCategoryBudget: number,
+    newSubcategoryBudgets: Record<string, number>
+  ) => {
+    if (!onUpdateBudgets) return;
+    const nextCategories = { ...(budgets.categories || {}) };
+    if (calculatedCategoryBudget > 0) {
+      nextCategories[categoryName] = calculatedCategoryBudget;
+    } else {
+      delete nextCategories[categoryName];
+    }
+
+    const nextSubcategories = { ...(budgets.subcategories || {}) };
+    Object.entries(newSubcategoryBudgets).forEach(([sub, val]) => {
+      const num = Number(val) || 0;
+      if (num > 0) {
+        nextSubcategories[sub] = num;
+      } else {
+        delete nextSubcategories[sub];
+      }
+    });
+
+    onUpdateBudgets({
+      ...budgets,
+      categories: nextCategories,
+      subcategories: nextSubcategories,
+    });
   };
 
   const applyProjection = () => {
@@ -190,7 +308,10 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
     onUpdateBudgets({ ...budgets, categories: cats, projectionGrowthPercent: projectionPercent, lastProjectedDate: new Date().toISOString() });
   };
 
-  const openQuick = (category: string, value: number) => { setEditingCategory(category); setQuickValue(value ? String(value) : ''); };
+  const openQuick = (category: string, _value?: number) => { setEditingCategory(category); };
+  const toggleCategoryExpand = (category: string) => {
+    setExpandedCategories(prev => ({ ...prev, [category]: !prev[category] }));
+  };
 
   // ─── Proyecciones IPC Pro con InflationModeEngine ─────────────────────────
   const ipcReport: InflationReport = useMemo(() => {
@@ -240,7 +361,7 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
         <div>
           <p className="text-sm text-gray-400">Planificación · {monthLabel}</p>
-          <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Presupuesto</h1>
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-white tracking-tight">Presupuesto</h1>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
@@ -248,11 +369,35 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
             <button
               type="button"
               onClick={() => setPreviewMode(p => p === 'empty' ? 'active' : 'empty')}
-              className="px-3.5 py-2 rounded-xl bg-white hover:bg-purple-50/50 border border-slate-200 text-slate-700 font-bold text-xs transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-white dark:bg-[#190731] hover:bg-purple-50/50 dark:hover:bg-purple-900/40 border border-slate-200 dark:border-purple-800 text-slate-700 dark:text-slate-200 font-bold text-xs transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
               title={isBudgetEmpty ? "Volver a la vista con presupuesto" : "Previsualizar versión sin presupuesto"}
             >
-              <Eye className="w-3.5 h-3.5 text-slate-500" />
+              <Eye className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
               <span>{isBudgetEmpty ? 'Ver con presupuesto' : 'Vista inicial'}</span>
+            </button>
+          )}
+
+          {typeof onOpenBudgetModal === 'function' && (
+            <button
+              type="button"
+              onClick={onOpenBudgetModal}
+              className="px-3.5 py-2 rounded-xl bg-white dark:bg-[#190731] hover:bg-purple-50 dark:hover:bg-purple-900/40 border border-purple-200 dark:border-purple-800 text-[#6936F5] dark:text-purple-300 font-bold text-xs transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
+              title="Editar límites de todas las categorías y subcategorías"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Editar Categorías y Subcategorías</span>
+            </button>
+          )}
+
+          {typeof onOpenCategoryManager === 'function' && (
+            <button
+              type="button"
+              onClick={onOpenCategoryManager}
+              className="px-3.5 py-2 rounded-xl bg-white dark:bg-[#190731] hover:bg-purple-50 dark:hover:bg-purple-900/40 border border-slate-200 dark:border-purple-800 text-slate-700 dark:text-slate-200 font-bold text-xs transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
+              title="Crear o eliminar categorías y subcategorías"
+            >
+              <FolderCog className="w-3.5 h-3.5 text-[#7928CA] dark:text-purple-300" />
+              <span>Gestionar rubros</span>
             </button>
           )}
 
@@ -266,7 +411,7 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
               }
             }}
             className="px-4 py-2 rounded-xl bg-[#6936F5] hover:bg-[#5b2bd9] text-white font-bold text-xs transition-all flex items-center gap-1.5 shadow-xs active:scale-95 cursor-pointer"
-            title="Crear o editar límites mensuales"
+            title="Crear o iniciar presupuesto mensual"
           >
             <Plus className="w-4 h-4" />
             <span>Crear Presupuesto</span>
@@ -698,7 +843,7 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
             {/* 2. BARRA DE CONTROL POR CATEGORÍAS (Buscador, Filtros, Orden y Toggle Lista/Tarjetas) */}
             <div className="space-y-3.5">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                <div className="flex items-center gap-3 flex-wrap">
+                <div className="flex items-center gap-2.5 flex-wrap">
                   <div>
                     <h3 className="font-black text-base text-[#2E0854] dark:text-white flex items-center gap-2">
                       <span>Control por categorías</span>
@@ -707,34 +852,48 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
                       </span>
                     </h3>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Ajustá los límites de cada rubro o tocá para ver sus movimientos.
+                      Mostrando primero las categorías con presupuesto. Tocá un rubro para ver o editar sus subcategorías.
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (typeof onCreateBudget === 'function') {
-                        onCreateBudget();
-                      } else if (typeof onOpenBudgetModal === 'function') {
-                        onOpenBudgetModal();
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/60 dark:hover:bg-purple-900/60 text-[#7928CA] dark:text-purple-300 font-bold text-xs border border-purple-200/80 dark:border-purple-800 transition-all cursor-pointer active:scale-95 shadow-2xs"
-                  >
-                    <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                    <span>Nuevo presupuesto</span>
-                  </button>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (typeof onCreateBudget === 'function') {
+                          onCreateBudget();
+                        } else if (typeof onOpenBudgetModal === 'function') {
+                          onOpenBudgetModal();
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/60 dark:hover:bg-purple-900/60 text-[#7928CA] dark:text-purple-300 font-bold text-xs border border-purple-200/80 dark:border-purple-800 transition-all cursor-pointer active:scale-95 shadow-2xs"
+                    >
+                      <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                      <span>Nuevo presupuesto</span>
+                    </button>
+
+                    {typeof onOpenBudgetModal === 'function' && (
+                      <button
+                        type="button"
+                        onClick={onOpenBudgetModal}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 dark:bg-[#190731] dark:hover:bg-purple-900/40 text-slate-700 dark:text-slate-200 font-bold text-xs border border-slate-200 dark:border-purple-800 transition-all cursor-pointer active:scale-95 shadow-2xs"
+                        title="Editar todos los límites por categoría y subcategoría"
+                      >
+                        <Edit3 className="w-3.5 h-3.5 text-[#7928CA] dark:text-purple-300" />
+                        <span>Editar todo</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                <div className="flex items-center gap-2 flex-wrap md:flex-nowrap w-full md:w-auto">
                   {/* Buscador de categorías */}
-                  <div className="relative w-full sm:w-56">
+                  <div className="relative flex-1 min-w-[160px] md:w-52">
                     <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
                       value={search}
                       onChange={e => setSearch(e.target.value)}
-                      placeholder="Buscar categoría..."
+                      placeholder="Buscar categoría o subcategoría..."
                       className="w-full rounded-xl border border-slate-200 dark:border-purple-900 bg-white dark:bg-[#190731] pl-8 pr-7 py-2 text-xs outline-none focus:ring-2 focus:ring-purple-500/20 text-slate-800 dark:text-slate-100"
                     />
                     {search && (
@@ -749,17 +908,18 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
                   </div>
 
                   {/* Selector de orden */}
-                  <div className="relative shrink-0">
+                  <div className="relative shrink-0 min-w-0">
                     <select
                       value={sortBy}
                       onChange={e => setSortBy(e.target.value as SortOption)}
-                      className="rounded-xl border border-slate-200 dark:border-purple-900 bg-white dark:bg-[#190731] px-3 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer"
+                      className="w-full sm:w-auto rounded-xl border border-slate-200 dark:border-purple-900 bg-white dark:bg-[#190731] px-3 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 outline-none cursor-pointer"
                     >
+                      <option value="default">Orden: Con presupuesto primero</option>
+                      <option value="name">Ordenar: Nombre A-Z</option>
                       <option value="risk">Ordenar: En riesgo primero</option>
                       <option value="spent">Ordenar: Mayor gasto</option>
                       <option value="percentage">Ordenar: % Consumido</option>
                       <option value="limit">Ordenar: Mayor límite</option>
-                      <option value="name">Ordenar: Nombre A-Z</option>
                     </select>
                   </div>
 
@@ -805,6 +965,19 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
                   }`}
                 >
                   Todas ({rows.length})
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setCategoryFilter('favorites')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition-all cursor-pointer flex items-center gap-1.5 ${
+                    categoryFilter === 'favorites'
+                      ? 'bg-amber-500 text-white shadow-2xs'
+                      : 'bg-amber-50 hover:bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 border border-amber-200/70 dark:border-amber-500/30'
+                  }`}
+                >
+                  <Star className={`w-3 h-3 ${categoryFilter === 'favorites' ? 'fill-white text-white' : 'fill-amber-400 text-amber-500'}`} />
+                  <span>Favoritas ({rows.filter(r => r.isFav || r.hasFavSub).length})</span>
                 </button>
 
                 <button
@@ -858,94 +1031,209 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
                         : r.status === 'none'
                           ? 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
                           : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300';
+                    const isExpanded = Boolean(expandedCategories[r.category]);
+                    const catSubSpent = subSpendingByCategory[r.category] || {};
 
                     return (
-                      <div
-                        key={r.category}
-                        className="p-3 sm:px-4 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-purple-950/20 transition-colors"
-                      >
-                        {/* Nombre y color */}
-                        <div className="flex items-center gap-3 min-w-0 sm:w-1/3">
-                          <span
-                            className="w-3.5 h-3.5 rounded-full shrink-0 shadow-2xs"
-                            style={{ backgroundColor: r.color }}
-                          />
-                          <div className="min-w-0">
-                            <h4 className="text-xs sm:text-sm font-black text-slate-800 dark:text-slate-100 truncate">
-                              {r.category}
-                            </h4>
-                            <p className="text-[10px] text-slate-400">
-                              {r.subsCount > 0 ? `${r.subsCount} subcategorías` : 'General'}
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* Barra de progreso y % de consumo */}
-                        <div className="flex-1 sm:px-4">
-                          {r.limit > 0 ? (
-                            <div className="space-y-1">
-                              <div className="flex items-center justify-between text-[11px] font-bold">
-                                <span className="text-slate-600 dark:text-slate-300">
-                                  {formatCurrency(r.spent, currency)} <span className="text-slate-400 font-normal">/ {formatCurrency(r.limit, currency)}</span>
-                                </span>
-                                <span className={`text-[10px] font-black px-1.5 py-0.2 rounded-md ${statusPill}`}>
-                                  {r.pct}%
-                                </span>
-                              </div>
-                              <div className="h-[3px] rounded-full bg-slate-100 dark:bg-purple-950/60 overflow-hidden">
-                                <div
-                                  className={`h-full rounded-full transition-all duration-300 ${
-                                    r.status === 'exceeded'
-                                      ? 'bg-rose-500'
-                                      : r.status === 'warning'
-                                        ? 'bg-amber-500'
-                                        : 'bg-[#7928CA]'
-                                  }`}
-                                  style={{ width: `${Math.min(100, r.pct)}%` }}
-                                />
-                              </div>
+                      <div key={r.category} className="transition-colors">
+                        <div className="p-3.5 sm:px-4 sm:py-3.5 grid grid-cols-1 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1.35fr)_minmax(0,1fr)] md:items-center gap-2.5 md:gap-4 hover:bg-slate-50/70 dark:hover:bg-purple-950/20 transition-colors">
+                          {/* Nombre y color */}
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {onToggleFavoriteCategory && (
+                              <button
+                                type="button"
+                                onClick={() => onToggleFavoriteCategory(r.category)}
+                                className={`p-1 rounded-lg transition-colors cursor-pointer shrink-0 ${
+                                  r.isFav
+                                    ? 'text-amber-500 bg-amber-100/80 dark:bg-amber-500/20'
+                                    : 'text-slate-300 dark:text-purple-300/40 hover:text-amber-500'
+                                }`}
+                                title={r.isFav ? `Quitar ${r.category} de favoritas` : `Marcar ${r.category} como favorita`}
+                              >
+                                <Star className={`w-3.5 h-3.5 ${r.isFav ? 'fill-amber-400 text-amber-500' : ''}`} />
+                              </button>
+                            )}
+                            <span
+                              className="w-3.5 h-3.5 rounded-full shrink-0 shadow-2xs"
+                              style={{ backgroundColor: r.color }}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <h4 className="text-xs sm:text-sm font-black text-slate-800 dark:text-slate-100 truncate">
+                                {r.category}
+                              </h4>
+                              {r.subsCount > 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleCategoryExpand(r.category)}
+                                  className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 hover:text-[#7928CA] dark:text-slate-400 dark:hover:text-purple-300 transition-colors cursor-pointer"
+                                  title="Ver o editar subcategorías"
+                                >
+                                  {isExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                                  <span>
+                                    {r.subsCount} subcategorías
+                                    {r.configuredSubCount > 0 ? ` · ${r.configuredSubCount} con límite` : ''}
+                                  </span>
+                                </button>
+                              ) : (
+                                <p className="text-[10px] text-slate-400 truncate">General</p>
+                              )}
                             </div>
-                          ) : (
-                            <span className="text-[11px] text-slate-400 italic">
-                              Gastado: {formatCurrency(r.spent, currency)} (Sin límite)
-                            </span>
-                          )}
-                        </div>
+                          </div>
 
-                        {/* Disponible y Acciones rápidas */}
-                        <div className="flex items-center justify-between sm:justify-end gap-3 sm:w-1/3">
-                          <div className="text-left sm:text-right">
+                          {/* Barra de progreso y % de consumo */}
+                          <div className="min-w-0 w-full">
                             {r.limit > 0 ? (
-                              <span className={`text-xs font-bold ${
-                                r.remaining < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
-                              }`}>
-                                {r.remaining >= 0 ? `Quedan ${formatCurrency(r.remaining, currency)}` : `Exceso: ${formatCurrency(Math.abs(r.remaining), currency)}`}
-                              </span>
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between gap-2 text-[11px] font-bold tabular-nums">
+                                  <span className="text-slate-600 dark:text-slate-300 truncate">
+                                    {formatCurrency(r.spent, currency)} <span className="text-slate-400 font-normal">/ {formatCurrency(r.limit, currency)}</span>
+                                  </span>
+                                  <span className={`text-[10px] font-black px-1.5 py-0.2 rounded-md shrink-0 ${statusPill}`}>
+                                    {r.pct}%
+                                  </span>
+                                </div>
+                                <div className="h-[3px] rounded-full bg-slate-100 dark:bg-purple-950/60 overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full transition-all duration-300 ${
+                                      r.status === 'exceeded'
+                                        ? 'bg-rose-500'
+                                        : r.status === 'warning'
+                                          ? 'bg-amber-500'
+                                          : 'bg-[#7928CA]'
+                                    }`}
+                                    style={{ width: `${Math.min(100, r.pct)}%` }}
+                                  />
+                                </div>
+                              </div>
                             ) : (
-                              <span className="text-xs text-slate-400 font-medium">Sin límite</span>
+                              <span className="text-[11px] text-slate-400 italic tabular-nums block truncate">
+                                Gastado: {formatCurrency(r.spent, currency)} (Sin límite)
+                              </span>
                             )}
                           </div>
 
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => onSelectCategory?.(r.category)}
-                              className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-500 hover:text-[#7928CA] dark:text-slate-400 dark:hover:text-purple-300 hover:bg-slate-100 dark:hover:bg-purple-900/30 transition-colors cursor-pointer"
-                              title="Ver transacciones de esta categoría"
-                            >
-                              Ver
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openQuick(r.category, r.limit)}
-                              className="px-2.5 py-1.5 rounded-xl bg-purple-50 dark:bg-purple-950/60 text-[#7928CA] dark:text-purple-300 text-xs font-bold hover:bg-purple-100 dark:hover:bg-purple-900/60 transition-colors flex items-center gap-1 cursor-pointer active:scale-95"
-                              title="Modificar límite"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                              <span className="hidden sm:inline">{r.limit > 0 ? 'Ajustar' : 'Fijar'}</span>
-                            </button>
+                          {/* Disponible y Acciones rápidas */}
+                          <div className="flex items-center justify-between md:justify-end gap-2.5 min-w-0">
+                            <div className="text-left md:text-right min-w-0">
+                              {r.limit > 0 ? (
+                                <span className={`text-xs font-bold tabular-nums block truncate ${
+                                  r.remaining < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
+                                }`}>
+                                  {r.remaining >= 0 ? `Quedan ${formatCurrency(r.remaining, currency)}` : `Exceso: ${formatCurrency(Math.abs(r.remaining), currency)}`}
+                                </span>
+                              ) : (
+                                <span className="text-xs text-slate-400 font-medium">Sin límite</span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => onSelectCategory?.(r.category)}
+                                className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-500 hover:text-[#7928CA] dark:text-slate-400 dark:hover:text-purple-300 hover:bg-slate-100 dark:hover:bg-purple-900/30 transition-colors cursor-pointer"
+                                title="Ver transacciones de esta categoría"
+                              >
+                                Ver
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openQuick(r.category, r.limit)}
+                                className="px-2.5 py-1.5 rounded-xl bg-purple-50 dark:bg-purple-950/60 text-[#7928CA] dark:text-purple-300 text-xs font-bold hover:bg-purple-100 dark:hover:bg-purple-900/60 transition-colors flex items-center gap-1 cursor-pointer active:scale-95"
+                                title="Editar categoría, límites y subcategorías"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                                <span>{r.limit > 0 ? 'Editar' : 'Asignar'}</span>
+                              </button>
+                            </div>
                           </div>
                         </div>
+
+                        {/* Subcategorías expandibles */}
+                        {isExpanded && r.subsCount > 0 && (
+                          <div className="px-4 pb-3.5 pt-2 bg-slate-50/70 dark:bg-[#120524] border-t border-slate-100 dark:border-purple-900/30 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-purple-300/80 flex items-center gap-1.5">
+                                <Layers className="w-3.5 h-3.5 text-[#7928CA] dark:text-purple-400" />
+                                Subcategorías de {r.category}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => openQuick(r.category, r.limit)}
+                                className="text-[11px] font-bold text-[#7928CA] dark:text-purple-300 hover:underline flex items-center gap-1 cursor-pointer"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                Editar subcategorías
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                              {[...r.subs].sort((a, b) => {
+                                const af = favSubSet.has(makeSubFavKey(r.category, a)) ? 0 : 1;
+                                const bf = favSubSet.has(makeSubFavKey(r.category, b)) ? 0 : 1;
+                                if (af !== bf) return af - bf;
+                                return r.subs.indexOf(a) - r.subs.indexOf(b);
+                              }).map(sub => {
+                                const subLimit = Number(budgets.subcategories?.[sub] || 0);
+                                const subSpent = Number(catSubSpent[sub] || 0);
+                                const subPct = subLimit > 0 ? Math.round((subSpent / subLimit) * 100) : 0;
+                                const isSubFav = favSubSet.has(makeSubFavKey(r.category, sub));
+                                return (
+                                  <div
+                                    key={sub}
+                                    onClick={() => openQuick(r.category, r.limit)}
+                                    className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                                      isSubFav
+                                        ? 'bg-amber-50/60 dark:bg-amber-500/10 border-amber-300/70 dark:border-amber-500/40'
+                                        : 'bg-white dark:bg-[#190731] border-slate-200/80 dark:border-purple-900/40 hover:border-purple-300 dark:hover:border-purple-700'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      {onToggleFavoriteSubcategory && (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            onToggleFavoriteSubcategory(r.category, sub);
+                                          }}
+                                          className={`shrink-0 transition-colors cursor-pointer ${
+                                            isSubFav
+                                              ? 'text-amber-500'
+                                              : 'text-slate-300 dark:text-purple-300/40 hover:text-amber-500'
+                                          }`}
+                                          title={isSubFav ? `Quitar ${sub} de favoritas` : `Marcar ${sub} como favorita`}
+                                        >
+                                          <Star className={`w-3.5 h-3.5 ${isSubFav ? 'fill-amber-400 text-amber-500' : ''}`} />
+                                        </button>
+                                      )}
+                                      <div className="min-w-0">
+                                        <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">{sub}</p>
+                                        <p className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                          {subLimit > 0
+                                            ? `${formatCurrency(subSpent, currency)} / ${formatCurrency(subLimit, currency)}`
+                                            : subSpent > 0
+                                              ? `Gastado ${formatCurrency(subSpent, currency)}`
+                                              : 'Sin límite'}
+                                        </p>
+                                      </div>
+                                    </div>
+                                    {subLimit > 0 ? (
+                                      <span className={`text-[10px] font-black px-1.5 py-0.5 rounded-md tabular-nums shrink-0 ${
+                                        subPct >= 100
+                                          ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                                          : subPct >= threshold
+                                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                            : 'bg-purple-50 text-[#7928CA] dark:bg-purple-950/60 dark:text-purple-300'
+                                      }`}>
+                                        {subPct}%
+                                      </span>
+                                    ) : (
+                                      <span className="text-[10px] font-bold text-slate-400 shrink-0">Editar</span>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -963,6 +1251,7 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
                       threshold={threshold}
                       onEdit={() => openQuick(r.category, r.limit)}
                       onView={() => onSelectCategory?.(r.category)}
+                      onToggleFavorite={onToggleFavoriteCategory ? () => onToggleFavoriteCategory(r.category) : undefined}
                     />
                   ))}
                 </div>
@@ -1333,86 +1622,27 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
         )}
       </section>
 
-      {/* ─── MODAL DE EDICIÓN RÁPIDA DE LÍMITES ──────────────────────────── */}
-      {editingCategory && (
-        <div className="fixed inset-0 z-[80] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-[#140728] p-6 shadow-2xl border border-purple-100 dark:border-purple-900/50 animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-[10px] uppercase font-black text-purple-500">Edición rápida de límite</p>
-                <h3 className="text-lg font-black text-[#2E0854] dark:text-white mt-0.5">{editingCategory}</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditingCategory(null)}
-                className="p-1 rounded-xl text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="mt-4 p-3 rounded-xl bg-slate-50 dark:bg-[#190731] border border-slate-100 dark:border-purple-900/40 text-xs text-slate-600 dark:text-slate-300 flex items-center justify-between">
-              <span>Gasto registrado este mes:</span>
-              <strong className="text-slate-800 dark:text-white">{formatCurrency(spending[editingCategory] || 0, currency)}</strong>
-            </div>
-
-            <label className="block mt-4 text-xs font-bold text-slate-700 dark:text-slate-300">
-              Límite mensual a asignar
-            </label>
-            <div className="relative mt-2">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400">$</span>
-              <input
-                autoFocus
-                type="number"
-                min="0"
-                step="1000"
-                value={quickValue}
-                onChange={e => setQuickValue(e.target.value)}
-                placeholder="0"
-                className="w-full pl-8 pr-3 py-3 rounded-xl border border-slate-200 dark:border-purple-900 bg-slate-50 dark:bg-[#190731] font-black text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-purple-500/20"
-              />
-            </div>
-
-            {/* Accesos rápidos sugeridos */}
-            <div className="flex gap-1.5 mt-3 flex-wrap">
-              {[10, 20].map(p => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => setQuickValue(String(Math.round(((spending[editingCategory] || 0) * (1 + p / 100)) / 1000) * 1000))}
-                  className="px-2.5 py-1.5 rounded-xl bg-purple-50 dark:bg-purple-950/30 text-[#7928CA] dark:text-purple-300 text-[11px] font-bold hover:bg-purple-100 cursor-pointer"
-                >
-                  +{p}% gasto real
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => setQuickValue(String(spending[editingCategory] || 0))}
-                className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#190731] text-slate-600 dark:text-slate-300 text-[11px] font-bold hover:bg-slate-200 cursor-pointer"
-              >
-                Igualar gasto real
-              </button>
-            </div>
-
-            <div className="flex justify-end gap-2 mt-6 pt-4 border-t border-slate-100 dark:border-purple-900/40">
-              <button
-                type="button"
-                onClick={() => setEditingCategory(null)}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-500 hover:bg-slate-100 cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={saveQuick}
-                className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#7928CA] to-[#A855F7] text-white text-xs font-black shadow-md cursor-pointer active:scale-95"
-              >
-                Guardar límite
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* ─── MODAL DE EDICIÓN COMPLETA DE CATEGORÍA Y SUBCATEGORÍAS ──── */}
+      <BudgetCategoryEditModal
+        isOpen={Boolean(editingCategory)}
+        onClose={() => setEditingCategory(null)}
+        categoryName={editingCategory || ''}
+        currentBudget={editingCategory ? Math.max(Number(budgets.categories?.[editingCategory] || 0), (categoryMap[editingCategory] || []).reduce((s, sub) => s + (Number(budgets.subcategories?.[sub]) || 0), 0)) : 0}
+        currentSpent={editingCategory ? (spending[editingCategory] || 0) : 0}
+        currency={currency}
+        categoryColor={editingCategory ? (categoryColors[editingCategory] || '#7928CA') : '#7928CA'}
+        subcategories={editingCategory ? (categoryMap[editingCategory] || []) : []}
+        subcategoriesBudgets={budgets.subcategories || {}}
+        subcategoriesSpent={editingCategory ? (subSpendingByCategory[editingCategory] || {}) : {}}
+        onSave={handleSaveCategoryAndSubcategories}
+        onAddSubcategory={onAddSubcategory}
+        onRenameCategory={onRenameCategory ? (oldName, newName) => {
+          onRenameCategory(oldName, newName);
+          setEditingCategory(newName);
+        } : undefined}
+        onRenameSubcategory={onRenameSubcategory}
+        onDeleteSubcategory={onDeleteSubcategory}
+      />
     </div>
   );
 };
@@ -1446,7 +1676,7 @@ const StatusBox: React.FC<{ title: string; count: number; tone: 'green' | 'orang
   );
 };
 
-const CategoryCard: React.FC<{ row: any; currency: string; threshold: number; onEdit: () => void; onView: () => void }> = ({ row, currency, threshold, onEdit, onView }) => {
+const CategoryCard: React.FC<{ row: any; currency: string; threshold: number; onEdit: () => void; onView: () => void; onToggleFavorite?: () => void }> = ({ row, currency, threshold, onEdit, onView, onToggleFavorite }) => {
   const statusClass = row.status === 'exceeded'
     ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-900/60'
     : row.status === 'warning'
@@ -1461,12 +1691,24 @@ const CategoryCard: React.FC<{ row: any; currency: string; threshold: number; on
       
       <div>
         <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
+              {onToggleFavorite && (
+                <button
+                  type="button"
+                  onClick={onToggleFavorite}
+                  className={`p-0.5 rounded-md transition-colors cursor-pointer shrink-0 ${
+                    row.isFav ? 'text-amber-500' : 'text-slate-300 dark:text-purple-300/40 hover:text-amber-500'
+                  }`}
+                  title={row.isFav ? `Quitar ${row.category} de favoritas` : `Marcar ${row.category} como favorita`}
+                >
+                  <Star className={`w-3.5 h-3.5 ${row.isFav ? 'fill-amber-400 text-amber-500' : ''}`} />
+                </button>
+              )}
               <span className="w-3 h-3 rounded-full shrink-0 shadow-2xs" style={{ backgroundColor: row.color }} />
               <h4 className="text-sm font-black truncate text-slate-800 dark:text-slate-100">{row.category}</h4>
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
               {row.limit > 0 ? (
                 <>
                   Gastado <strong className="text-slate-700 dark:text-slate-200">{formatCurrency(row.spent, currency)}</strong> de {formatCurrency(row.limit, currency)}
@@ -1475,8 +1717,13 @@ const CategoryCard: React.FC<{ row: any; currency: string; threshold: number; on
                 'Sin límite asignado'
               )}
             </p>
+            {row.subsCount > 0 && (
+              <p className="text-[10px] text-slate-400 mt-0.5 truncate">
+                {row.subsCount} subcategorías{row.configuredSubCount > 0 ? ` · ${row.configuredSubCount} con límite` : ''}
+              </p>
+            )}
           </div>
-          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${statusClass}`}>
+          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 tabular-nums ${statusClass}`}>
             {row.limit <= 0 ? 'Sin límite' : `${row.pct}%`}
           </span>
         </div>
@@ -1495,7 +1742,7 @@ const CategoryCard: React.FC<{ row: any; currency: string; threshold: number; on
                 style={{ width: `${Math.min(100, row.pct)}%` }}
               />
             </div>
-            <div className="flex items-center justify-between text-[10px] mt-1.5 font-bold">
+            <div className="flex items-center justify-between text-[10px] mt-1.5 font-bold tabular-nums">
               <span className={row.remaining < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}>
                 {row.remaining >= 0 ? `Quedan ${formatCurrency(row.remaining, currency)}` : `Exceso: ${formatCurrency(Math.abs(row.remaining), currency)}`}
               </span>
@@ -1521,7 +1768,7 @@ const CategoryCard: React.FC<{ row: any; currency: string; threshold: number; on
           className="px-2.5 py-1.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-[#7928CA] dark:text-purple-300 text-xs font-bold hover:bg-purple-100 dark:hover:bg-purple-900/40 transition-colors flex items-center gap-1 cursor-pointer active:scale-95"
         >
           <Edit3 className="w-3.5 h-3.5" />
-          <span>{row.limit > 0 ? 'Modificar' : 'Asignar'}</span>
+          <span>{row.limit > 0 ? 'Editar' : 'Asignar'}</span>
         </button>
       </div>
     </div>
