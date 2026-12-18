@@ -23,6 +23,7 @@ import {
 import { Budgets, CategoryMap, CoupleProfile, Transaction } from '../types';
 import { formatCurrency } from '../utils/formatters';
 import { InflationModeEngine } from '../InflationModeEngine';
+import { sanitizeBudgetCategories } from '../data/initialData';
 
 interface BudgetModalProps {
   isOpen: boolean;
@@ -289,10 +290,7 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    // Clean and guarantee all subcategories and their category limits
-    const finalCategories: Record<string, number> = { ...(localBudgets.categories || {}) };
     const finalSubcategories: Record<string, number> = {};
-
     Object.entries(localBudgets.subcategories || {}).forEach(([sub, val]) => {
       const num = Number(val) || 0;
       if (num > 0) {
@@ -300,7 +298,14 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
       }
     });
 
+    const { categories: finalCategories } = sanitizeBudgetCategories(
+      localBudgets.categories,
+      finalSubcategories,
+      categoryMap
+    );
+
     Object.entries(categoryMap || {}).forEach(([cat, subs]) => {
+      if (cat === 'Ingresos') return;
       const subList = (subs as string[]) || [];
       const subSum = subList.reduce((acc, s) => acc + (Number(finalSubcategories[s]) || 0), 0);
       const currentCatVal = Number(finalCategories[cat] || 0);

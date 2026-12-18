@@ -76,6 +76,7 @@ export const DEFAULT_CATEGORY_MAP: CategoryMap = {
 
 export const LEGACY_CATEGORY_TO_NEW: Record<string, string> = {
   "Alimentación & Bebidas": "Alimentación",
+  "Alimentación y Bebidas": "Alimentación",
   "Alquiler": "Vivienda",
   "Expensas": "Vivienda",
   "Servicios": "Servicios",
@@ -83,65 +84,257 @@ export const LEGACY_CATEGORY_TO_NEW: Record<string, string> = {
   "Suscripciones y Plataformas": "Servicios",
   "Suscripciones": "Servicios",
   "Transporte & Movilidad": "Transporte",
+  "Transporte y Movilidad": "Transporte",
   "Salud": "Salud y Bienestar",
   "Cuidado Personal": "Salud y Bienestar",
   "Salud & Cuidado Personal": "Salud y Bienestar",
+  "Salud y Cuidado Personal": "Salud y Bienestar",
   "Entretenimiento": "Ocio",
   "Entretenimiento & Ocio": "Ocio",
+  "Entretenimiento y Ocio": "Ocio",
   "Entretenimiento, Ocio & Salidas": "Ocio",
+  "Entretenimiento, Ocio y Salidas": "Ocio",
   "Entretenimiento, Ocio & Suscripciones": "Ocio",
+  "Entretenimiento, Ocio y Suscripciones": "Ocio",
   "Indumentaria & Calzado": "Compras",
+  "Indumentaria y Calzado": "Compras",
   "Tecnología, Electrónica & Bazar": "Compras",
+  "Tecnología, Electrónica y Bazar": "Compras",
   "Tecnología, Electro & Bazar": "Compras",
+  "Tecnología, Electro y Bazar": "Compras",
   "Educación & Formación": "Otros",
+  "Educación y Formación": "Otros",
   "Mascotas": "Otros",
 };
 
+const normalizeCategoryKey = (value: string): string =>
+  (value || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/&/g, ' y ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const NORMALIZED_LEGACY_TO_NEW: Record<string, string> = Object.entries(
+  LEGACY_CATEGORY_TO_NEW
+).reduce<Record<string, string>>((acc, [legacy, target]) => {
+  acc[normalizeCategoryKey(legacy)] = target;
+  return acc;
+}, {});
+
+/**
+ * Resolves a category name to its canonical current name if it matches a legacy
+ * alias (case-, accent-, and "&"/"y"-insensitive) or a canonical key in categoryMap.
+ */
+export function resolveCanonicalCategory(
+  category: string,
+  categoryMap?: CategoryMap
+): string {
+  const raw = (category || '').trim();
+  if (!raw) return 'Otros';
+  if (categoryMap && raw in categoryMap) return raw;
+
+  const norm = normalizeCategoryKey(raw);
+  if (categoryMap) {
+    const matchedKey = Object.keys(categoryMap).find(
+      (k) => normalizeCategoryKey(k) === norm
+    );
+    if (matchedKey) return matchedKey;
+  }
+
+  const mapped = NORMALIZED_LEGACY_TO_NEW[norm];
+  if (mapped && (!categoryMap || mapped in categoryMap)) {
+    return mapped;
+  }
+
+  return raw;
+}
+
+const isLegacyCategoryAlias = (category: string, categoryMap?: CategoryMap): boolean => {
+  if (categoryMap && category in categoryMap) return false;
+  const norm = normalizeCategoryKey(category);
+  const mapped = NORMALIZED_LEGACY_TO_NEW[norm];
+  if (!mapped) return false;
+  return normalizeCategoryKey(mapped) !== norm;
+};
+
+/**
+ * Normalizes and deduplicates budget category keys against LEGACY_CATEGORY_TO_NEW.
+ * When a legacy alias (e.g. "Alimentación & Bebidas" / "Alimentación y Bebidas")
+ * coexists with its canonical category ("Alimentación"), the stale legacy key is
+ * dropped instead of being summed on top of the canonical budget.
+ */
+export function sanitizeBudgetCategories(
+  rawCategories?: Record<string, number>,
+  rawSubcategories?: Record<string, number>,
+  categoryMap?: CategoryMap
+): { categories: Record<string, number>; didClean: boolean } {
+  const input = rawCategories || {};
+  const subsMap = rawSubcategories || {};
+  const clean: Record<string, number> = {};
+  let didClean = false;
+
+  const hasSubBudget = (cat: string): boolean => {
+    const subs = categoryMap?.[cat] || [];
+    return subs.some((s) => (Number(subsMap[s]) || 0) > 0);
+  };
+
+  // Pass 1: Keep canonical and non-legacy custom category keys.
+  const normToCanonical = new Map<string, string>();
+  Object.keys(categoryMap || {}).forEach((cat) => {
+    normToCanonical.set(normalizeCategoryKey(cat), cat);
+  });
+
+  Object.entries(input).forEach(([cat, val]) => {
+    if (cat === 'Ingresos') {
+      didClean = true;
+      return;
+    }
+    if (isLegacyCategoryAlias(cat, categoryMap)) {
+      didClean = true;
+      return;
+    }
+    const norm = normalizeCategoryKey(cat);
+    const canonical = normToCanonical.get(norm) || cat;
+    const num = Number(val) || 0;
+    if (canonical !== cat) {
+      didClean = true;
+      // Avoid double-counting case/accent duplicates; prefer the positive/larger value.
+      if (!(canonical in clean) || num > (Number(clean[canonical]) || 0)) {
+        clean[canonical] = num;
+      }
+      return;
+    }
+    clean[cat] = num;
+  });
+
+  // Pass 2: Track canonical targets that already have a configured budget.
+  const targetsWithCanonicalBudget = new Set<string>();
+  Object.entries(clean).forEach(([cat, val]) => {
+    if ((Number(val) || 0) > 0 || hasSubBudget(cat)) {
+      targetsWithCanonicalBudget.add(cat);
+    }
+  });
+  Object.keys(categoryMap || {}).forEach((cat) => {
+    if (hasSubBudget(cat)) {
+      targetsWithCanonicalBudget.add(cat);
+    }
+  });
+
+  // Migrate legacy alias keys ONLY when their canonical target has no budget yet.
+  // First deduplicate same-normalized aliases (e.g. "&" vs "y") using max,
+  // then sum genuinely distinct legacy categories (e.g. Alquiler + Expensas -> Vivienda).
+  const legacyByNorm: Record<string, { targetCat: string; amount: number }> = {};
+  Object.entries(input).forEach(([cat, val]) => {
+    if (!isLegacyCategoryAlias(cat, categoryMap)) return;
+    const num = Number(val) || 0;
+    if (num <= 0) return;
+
+    const norm = normalizeCategoryKey(cat);
+    const targetCat = NORMALIZED_LEGACY_TO_NEW[norm];
+    if (!targetCat || targetsWithCanonicalBudget.has(targetCat)) {
+      return;
+    }
+    if (!legacyByNorm[norm] || num > legacyByNorm[norm].amount) {
+      legacyByNorm[norm] = { targetCat, amount: num };
+    }
+  });
+
+  const legacyAccum: Record<string, number> = {};
+  Object.values(legacyByNorm).forEach(({ targetCat, amount }) => {
+    legacyAccum[targetCat] = (legacyAccum[targetCat] || 0) + amount;
+  });
+
+  Object.entries(legacyAccum).forEach(([targetCat, sum]) => {
+    clean[targetCat] = sum;
+  });
+
+  return { categories: clean, didClean };
+}
+
+/**
+ * Single source of truth for effective category budgets:
+ * - Deduplicates legacy alias keys so budgets are never double-counted
+ * - Applies max(category limit, sum of subcategory limits) per category
+ * - Excludes "Ingresos"
+ */
+export function computeEffectiveCategoryBudgets(
+  budgets?: Budgets,
+  categoryMap?: CategoryMap
+): Record<string, number> {
+  const { categories: cleanCats } = sanitizeBudgetCategories(
+    budgets?.categories,
+    budgets?.subcategories,
+    categoryMap
+  );
+  const rawSubs = budgets?.subcategories || {};
+  const result: Record<string, number> = {};
+
+  const allCats = new Set<string>([
+    ...Object.keys(categoryMap || {}),
+    ...Object.keys(cleanCats),
+  ]);
+
+  allCats.forEach((cat) => {
+    if (cat === 'Ingresos') return;
+    const subs = categoryMap?.[cat] || [];
+    const subSum = subs.reduce((acc, s) => acc + (Number(rawSubs[s]) || 0), 0);
+    const rawCatLimit = Number(cleanCats[cat]) || 0;
+    const effective = Math.max(rawCatLimit, subSum);
+    if (effective > 0) {
+      result[cat] = effective;
+    }
+  });
+
+  return result;
+}
+
 /**
  * Migrates a legacy 13-category map to the simplified 8-category base catalog
- * while preserving any user-created custom categories and summing merged budgets.
+ * while preserving any user-created custom categories and deduplicating budgets.
  */
 export function migrateLegacyCategoryData(
   currentMap: CategoryMap,
   currentBudgets?: Budgets
 ): { categoryMap: CategoryMap; budgets?: Budgets; didMigrate: boolean } {
   const keys = Object.keys(currentMap || {});
-  const legacyKeys = Object.keys(LEGACY_CATEGORY_TO_NEW);
-  const hasLegacy = keys.some((k) => k in LEGACY_CATEGORY_TO_NEW && k !== LEGACY_CATEGORY_TO_NEW[k]);
+  const hasLegacyMap = keys.some((k) => isLegacyCategoryAlias(k));
 
-  if (!hasLegacy && keys.length <= 8) {
-    return { categoryMap: currentMap, budgets: currentBudgets, didMigrate: false };
+  const nextMap: CategoryMap = hasLegacyMap || keys.length > 8 ? {} : currentMap;
+  if (hasLegacyMap || keys.length > 8) {
+    (Object.entries(DEFAULT_CATEGORY_MAP) as [string, string[]][]).forEach(([cat, subs]) => {
+      nextMap[cat] = [...subs];
+    });
+
+    // Preserve custom user categories that are not part of the legacy defaults
+    keys.forEach((k) => {
+      if (!(k in LEGACY_CATEGORY_TO_NEW) && !isLegacyCategoryAlias(k) && !(k in nextMap)) {
+        nextMap[k] = Array.isArray(currentMap[k]) && currentMap[k].length > 0 ? [...currentMap[k]] : ['General'];
+      }
+    });
   }
-
-  const nextMap: CategoryMap = {};
-  (Object.entries(DEFAULT_CATEGORY_MAP) as [string, string[]][]).forEach(([cat, subs]) => {
-    nextMap[cat] = [...subs];
-  });
-
-  // Preserve custom user categories that are not part of the legacy defaults
-  keys.forEach((k) => {
-    if (!legacyKeys.includes(k) && !(k in nextMap)) {
-      nextMap[k] = Array.isArray(currentMap[k]) && currentMap[k].length > 0 ? [...currentMap[k]] : ['General'];
-    }
-  });
 
   let nextBudgets = currentBudgets;
+  let didCleanBudgets = false;
   if (currentBudgets) {
-    const nextCatBudgets: Record<string, number> = {};
-    (Object.entries(currentBudgets.categories || {}) as [string, number][]).forEach(([cat, val]) => {
-      const amount = Number(val) || 0;
-      if (amount <= 0) return;
-      const targetCat = LEGACY_CATEGORY_TO_NEW[cat] || cat;
-      nextCatBudgets[targetCat] = (nextCatBudgets[targetCat] || 0) + amount;
-    });
-    nextBudgets = {
-      ...currentBudgets,
-      categories: nextCatBudgets,
-      updatedAt: Date.now(),
-    };
+    const sanitized = sanitizeBudgetCategories(
+      currentBudgets.categories,
+      currentBudgets.subcategories,
+      nextMap
+    );
+    didCleanBudgets = sanitized.didClean;
+    if (didCleanBudgets || hasLegacyMap || keys.length > 8) {
+      nextBudgets = {
+        ...currentBudgets,
+        categories: sanitized.categories,
+        updatedAt: Date.now(),
+      };
+    }
   }
 
-  return { categoryMap: nextMap, budgets: nextBudgets, didMigrate: true };
+  const didMigrate = hasLegacyMap || keys.length > 8 || didCleanBudgets;
+  return { categoryMap: nextMap, budgets: nextBudgets, didMigrate };
 }
 
 export const DEFAULT_CATEGORY_COLORS: CategoryColors = {

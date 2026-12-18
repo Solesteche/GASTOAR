@@ -13,6 +13,7 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { Budgets, Transaction } from '../types';
+import { computeEffectiveCategoryBudgets, resolveCanonicalCategory } from '../data/initialData';
 
 export interface CategoryCriticalItem {
   name: string;
@@ -93,7 +94,7 @@ export const BudgetCriticalAlertsModal: React.FC<BudgetCriticalAlertsModalProps>
 
     monthExpensesList.forEach(t => {
       if (!t || t.tipoTransaccion === 'ingreso' || t.categoria === 'Ingresos') return;
-      const cat = t.categoria || 'Otros';
+      const cat = resolveCanonicalCategory(t.categoria || 'Otros', categoryMap);
       const amt = Number(t.monto) || 0;
       catSpent[cat] = (catSpent[cat] || 0) + amt;
 
@@ -105,13 +106,13 @@ export const BudgetCriticalAlertsModal: React.FC<BudgetCriticalAlertsModalProps>
       }
     });
 
-    const userBudgetCats = budgets?.categories || {};
     const userBudgetSubs = budgets?.subcategories || {};
+    const effectiveBudgets = computeEffectiveCategoryBudgets(budgets, categoryMap);
 
-    // 2. Combine all categories with budgets or expenses
+    // 2. Combine all canonical categories with budgets or expenses
     const allCatKeys = Array.from(
       new Set([
-        ...Object.keys(userBudgetCats),
+        ...Object.keys(effectiveBudgets),
         ...Object.keys(catSpent),
         ...Object.keys(categoryMap || {})
       ])
@@ -121,10 +122,7 @@ export const BudgetCriticalAlertsModal: React.FC<BudgetCriticalAlertsModalProps>
 
     allCatKeys.forEach(cat => {
       if (cat === 'Ingresos') return;
-      const subs = categoryMap?.[cat] || [];
-      const subSum = subs.reduce((acc, s) => acc + (Number(userBudgetSubs[s]) || 0), 0);
-      const rawCatLimit = Number(userBudgetCats[cat]) || 0;
-      const budget = Math.max(rawCatLimit, subSum);
+      const budget = Number(effectiveBudgets[cat]) || 0;
       const spent = catSpent[cat] || 0;
 
       // Only evaluate if there is a budget or spent amount

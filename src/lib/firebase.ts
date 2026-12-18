@@ -32,6 +32,7 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { Budgets, Goal, SettlementRecord, Transaction, UserAccount, Vencimiento } from '../types';
+import { sanitizeBudgetCategories } from '../data/initialData';
 
 // 1. Initialize Firebase App and Firestore with required firestoreDatabaseId
 const app = initializeApp(firebaseConfig);
@@ -249,14 +250,15 @@ export async function getUserProfileFromFirestore(userId: string): Promise<UserA
 export async function syncBudgetsToFirestore(userId: string, budgets: Budgets): Promise<void> {
   const path = `users/${userId}/presupuestos/actual`;
   try {
+    const cleanCategories = sanitizeBudgetCategories(budgets.categories, budgets.subcategories).categories;
     await setDoc(doc(db, 'users', userId, 'presupuestos', 'actual'), {
       userId,
-      categories: budgets.categories || {},
+      categories: cleanCategories,
       subcategories: budgets.subcategories || {},
       alertThresholdPercent: budgets.alertThresholdPercent ?? 80,
       projectionGrowthPercent: budgets.projectionGrowthPercent ?? 0,
       updatedAt: new Date().toISOString()
-    }, { merge: true });
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -273,7 +275,7 @@ export async function getBudgetsFromFirestore(userId: string): Promise<Budgets |
     if (snap.exists()) {
       const data = snap.data();
       return {
-        categories: data.categories || {},
+        categories: sanitizeBudgetCategories(data.categories, data.subcategories).categories,
         subcategories: data.subcategories || {},
         alertThresholdPercent: data.alertThresholdPercent,
         projectionGrowthPercent: data.projectionGrowthPercent,
@@ -301,7 +303,7 @@ export function listenToBudgets(
       if (snap.exists()) {
         const data = snap.data();
         onUpdate({
-          categories: data.categories || {},
+          categories: sanitizeBudgetCategories(data.categories, data.subcategories).categories,
           subcategories: data.subcategories || {},
           alertThresholdPercent: data.alertThresholdPercent,
           projectionGrowthPercent: data.projectionGrowthPercent,
@@ -592,7 +594,7 @@ export function mergeBudgetsForRoom(
   const remoteHas = hasMeaningfulBudgets(remoteBudgets);
   const normalize = (b: Budgets, fallbackTs?: number): Budgets => ({
     ...b,
-    categories: b.categories || {},
+    categories: sanitizeBudgetCategories(b.categories, b.subcategories).categories,
     subcategories: b.subcategories || {},
     updatedAt: Number(b.updatedAt || fallbackTs || 0) || undefined,
   });
@@ -649,6 +651,7 @@ export function mergeBudgetsForRoom(
         mergedSubs[k] = numVal;
       }
     }
+    const sanitizedMergedCats = sanitizeBudgetCategories(mergedCats, mergedSubs).categories;
     const mergedObj: Budgets = {
       ...(remoteBudgets || {}),
       ...(localBudgets || {}),
@@ -656,7 +659,7 @@ export function mergeBudgetsForRoom(
       income: remoteBudgets?.income || localBudgets?.income,
       alertThresholdPercent: remoteBudgets?.alertThresholdPercent ?? localBudgets?.alertThresholdPercent,
       projectionGrowthPercent: remoteBudgets?.projectionGrowthPercent ?? localBudgets?.projectionGrowthPercent,
-      categories: mergedCats,
+      categories: sanitizedMergedCats,
       subcategories: mergedSubs,
       updatedAt: Math.max(localTs, remoteTs) || Date.now(),
     };

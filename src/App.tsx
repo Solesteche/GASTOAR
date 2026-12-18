@@ -226,6 +226,8 @@ import {
   DEFAULT_TRANSACTIONS,
   makeSubFavKey,
   migrateLegacyCategoryData,
+  computeEffectiveCategoryBudgets,
+  sanitizeBudgetCategories,
 } from './data/initialData';
 import { 
   INITIAL_USER_SUBSCRIPTIONS, 
@@ -1602,13 +1604,26 @@ export default function App() {
           Number(data.categoryCatalogVersion || 0) < CATEGORY_CATALOG_VERSION &&
           Boolean(data.categoryMap && Object.keys(data.categoryMap as object).length > 0);
         if (!shouldSkipLegacyBudgetMerge) {
+          const sanitizedRemote = sanitizeBudgetCategories(
+            remoteAppBudgets.categories,
+            remoteAppBudgets.subcategories,
+            (data.categoryMap as CategoryMap) || categoryMap
+          );
+          const cleanRemoteBudgets: Budgets = {
+            ...remoteAppBudgets,
+            categories: sanitizedRemote.categories,
+          };
           setBudgets((prev) => {
             const roomBudgets = latestCoupleRoomRef.current?.sharedBudgets;
             const withRoom =
               roomBudgets && hasMeaningfulBudgets(roomBudgets)
                 ? mergeBudgetsForRoom(prev, roomBudgets).merged
                 : prev;
-            return mergeBudgetsForRoom(withRoom, remoteAppBudgets).merged;
+            const merged = mergeBudgetsForRoom(withRoom, cleanRemoteBudgets).merged;
+            return {
+              ...merged,
+              categories: sanitizeBudgetCategories(merged.categories, merged.subcategories).categories,
+            };
           });
         }
 
@@ -2402,17 +2417,8 @@ export default function App() {
 
   // Global Budget calculations
   const globalBudget = useMemo(() => {
-    const rawCats = budgets?.categories || {};
-    const rawSubs = budgets?.subcategories || {};
-    const allCats = new Set<string>([...Object.keys(categoryMap || {}), ...Object.keys(rawCats)]);
-    let totalBudget = 0;
-    allCats.forEach(cat => {
-      if (cat === 'Ingresos') return;
-      const subs = categoryMap?.[cat] || [];
-      const subSum = subs.reduce((acc, s) => acc + (Number(rawSubs[s]) || 0), 0);
-      const rawCatLimit = Number(rawCats[cat]) || 0;
-      totalBudget += Math.max(rawCatLimit, subSum);
-    });
+    const effective = computeEffectiveCategoryBudgets(budgets, categoryMap);
+    const totalBudget = Object.values(effective).reduce<number>((acc, b) => acc + (Number(b) || 0), 0);
     const totalSpent = (filteredTransactions || [])
       .filter(t => t && t.tipoTransaccion !== 'ingreso' && t.categoria !== 'Ingresos')
       .reduce<number>((acc, t) => acc + (Number(t.monto) || 0), 0);
@@ -3509,7 +3515,14 @@ export default function App() {
         );
         setBudgets(
           state.budgets && typeof state.budgets === 'object'
-            ? state.budgets as Budgets
+            ? {
+                ...(state.budgets as Budgets),
+                categories: sanitizeBudgetCategories(
+                  (state.budgets as Budgets).categories,
+                  (state.budgets as Budgets).subcategories,
+                  (state.categoryMap as CategoryMap) || DEFAULT_CATEGORY_MAP
+                ).categories,
+              }
             : { categories: {}, subcategories: {} },
         );
         setProfile(

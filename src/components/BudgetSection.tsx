@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { Budgets, CategoryColors, CategoryMap, Transaction } from '../types';
 import { formatCurrency } from '../utils/formatters';
-import { makeSubFavKey } from '../data/initialData';
+import { makeSubFavKey, resolveCanonicalCategory, sanitizeBudgetCategories } from '../data/initialData';
 import { BudgetComparisonView } from './BudgetComparisonView';
 import { InflationModeSection } from './InflationModeSection';
 import { BudgetInsightsSection } from './budget/BudgetInsightsSection';
@@ -118,21 +118,30 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
     [transactions, monthIso]
   );
 
+  const cleanBudgetCategories = useMemo(
+    () => sanitizeBudgetCategories(budgets.categories, budgets.subcategories, categoryMap).categories,
+    [budgets.categories, budgets.subcategories, categoryMap]
+  );
+
   const spending = useMemo(() => {
     const map: Record<string, number> = {};
-    expenses.forEach(tx => { map[tx.categoria] = (map[tx.categoria] || 0) + (Number(tx.monto) || 0); });
+    expenses.forEach(tx => {
+      const cat = resolveCanonicalCategory(tx.categoria, categoryMap);
+      map[cat] = (map[cat] || 0) + (Number(tx.monto) || 0);
+    });
     return map;
-  }, [expenses]);
+  }, [expenses, categoryMap]);
 
   const subSpendingByCategory = useMemo(() => {
     const map: Record<string, Record<string, number>> = {};
     expenses.forEach(tx => {
       if (!tx.categoria || !tx.subcategoria) return;
-      if (!map[tx.categoria]) map[tx.categoria] = {};
-      map[tx.categoria][tx.subcategoria] = (map[tx.categoria][tx.subcategoria] || 0) + (Number(tx.monto) || 0);
+      const cat = resolveCanonicalCategory(tx.categoria, categoryMap);
+      if (!map[cat]) map[cat] = {};
+      map[cat][tx.subcategoria] = (map[cat][tx.subcategoria] || 0) + (Number(tx.monto) || 0);
     });
     return map;
-  }, [expenses]);
+  }, [expenses, categoryMap]);
 
   const catalogOrderMap = useMemo(() => {
     const map: Record<string, number> = {};
@@ -145,19 +154,19 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
   const categories = useMemo(() => {
     const mapKeys = Object.keys(categoryMap || {});
     const extras = Array.from(
-      new Set([...Object.keys(budgets.categories || {}), ...Object.keys(spending)])
+      new Set([...Object.keys(cleanBudgetCategories), ...Object.keys(spending)])
     )
-      .filter(c => !(c in catalogOrderMap))
+      .filter(c => !(c in catalogOrderMap) && c !== 'Ingresos')
       .sort((a, b) => a.localeCompare(b));
     return [...mapKeys, ...extras];
-  }, [categoryMap, catalogOrderMap, budgets.categories, spending]);
+  }, [categoryMap, catalogOrderMap, cleanBudgetCategories, spending]);
 
   const threshold = budgets.alertThresholdPercent || 80;
 
   const rows = useMemo(() => categories.map((category, idx) => {
     const subs = categoryMap[category] || [];
     const subSum = subs.reduce((acc, s) => acc + (Number(budgets.subcategories?.[s]) || 0), 0);
-    const rawCatLimit = Number(budgets.categories?.[category] || 0);
+    const rawCatLimit = Number(cleanBudgetCategories[category] || 0);
     const limit = Math.max(rawCatLimit, subSum);
     const spent = Number(spending[category] || 0);
     const pct = limit > 0 ? Math.round((spent / limit) * 100) : 0;
@@ -182,7 +191,7 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
       isFav,
       hasFavSub,
     };
-  }), [categories, catalogOrderMap, budgets.categories, budgets.subcategories, spending, threshold, categoryColors, categoryMap, favCatSet, favSubSet]);
+  }), [categories, catalogOrderMap, cleanBudgetCategories, budgets.subcategories, spending, threshold, categoryColors, categoryMap, favCatSet, favSubSet]);
 
   const summary = useMemo(() => {
     const totalBudget = rows.reduce((s, r) => s + r.limit, 0);

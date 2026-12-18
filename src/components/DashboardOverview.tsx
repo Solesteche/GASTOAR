@@ -62,6 +62,7 @@ import {
   saveNotificationSettings,
 } from '../services/localNotificationService';
 import { NOTIF_SETTINGS_EVENT } from '../hooks/useVencimientoNotifications';
+import { computeEffectiveCategoryBudgets, resolveCanonicalCategory } from '../data/initialData';
 
 export type { Vencimiento };
 
@@ -365,30 +366,12 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const totalIncome   = useMemo(() => monthIncomesList.reduce((acc, t) => acc + (Number(t.monto) || 0), 0), [monthIncomesList]);
   const totalExpenses = useMemo(() => monthExpensesList.reduce((acc, t) => acc + (Number(t.monto) || 0), 0), [monthExpensesList]);
 
-  // Presupuesto efectivo por categoría (misma regla que BudgetSection: max(límite categoría, suma subcategorías))
-  const effectiveCategoryBudgets = useMemo<Record<string, number>>(() => {
-    const rawCats = budgets?.categories || {};
-    const rawSubs = budgets?.subcategories || {};
-    const result: Record<string, number> = {};
-
-    const allCats = new Set<string>([
-      ...Object.keys(categoryMap || {}),
-      ...Object.keys(rawCats),
-    ]);
-
-    allCats.forEach(cat => {
-      if (cat === 'Ingresos') return;
-      const subs = categoryMap?.[cat] || [];
-      const subSum = subs.reduce((acc, s) => acc + (Number(rawSubs[s]) || 0), 0);
-      const rawCatLimit = Number(rawCats[cat]) || 0;
-      const effective = Math.max(rawCatLimit, subSum);
-      if (effective > 0) {
-        result[cat] = effective;
-      }
-    });
-
-    return result;
-  }, [budgets, categoryMap]);
+  // Presupuesto efectivo por categoría (deduplica alias legacy como "Alimentación & Bebidas" vs "Alimentación"
+  // y aplica max(límite categoría, suma subcategorías))
+  const effectiveCategoryBudgets = useMemo<Record<string, number>>(
+    () => computeEffectiveCategoryBudgets(budgets, categoryMap),
+    [budgets, categoryMap]
+  );
 
   // Presupuesto general configurado o fallback (sin dividir ni recortar el límite real del usuario)
   const generalBudget = useMemo(() => {
@@ -536,7 +519,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
     (monthExpensesList || []).forEach(t => {
       if (!t || t.tipoTransaccion === 'ingreso' || t.categoria === 'Ingresos') return;
-      const cat = t.categoria || 'Otros';
+      const cat = resolveCanonicalCategory(t.categoria || 'Otros', categoryMap);
       catSpent[cat] = (catSpent[cat] || 0) + (Number(t.monto) || 0);
     });
 
