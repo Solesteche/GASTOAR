@@ -92,15 +92,16 @@ export const BudgetCriticalAlertsModal: React.FC<BudgetCriticalAlertsModalProps>
     const subSpent: Record<string, { total: number; parentCat: string }> = {};
 
     monthExpensesList.forEach(t => {
-      if (!t || t.tipoTransaccion === 'ingreso') return;
+      if (!t || t.tipoTransaccion === 'ingreso' || t.categoria === 'Ingresos') return;
       const cat = t.categoria || 'Otros';
-      catSpent[cat] = (catSpent[cat] || 0) + (t.monto || 0);
+      const amt = Number(t.monto) || 0;
+      catSpent[cat] = (catSpent[cat] || 0) + amt;
 
       if (t.subcategoria) {
         if (!subSpent[t.subcategoria]) {
           subSpent[t.subcategoria] = { total: 0, parentCat: cat };
         }
-        subSpent[t.subcategoria].total += (t.monto || 0);
+        subSpent[t.subcategoria].total += amt;
       }
     });
 
@@ -119,7 +120,11 @@ export const BudgetCriticalAlertsModal: React.FC<BudgetCriticalAlertsModalProps>
     const catList: CategoryCriticalItem[] = [];
 
     allCatKeys.forEach(cat => {
-      const budget = userBudgetCats[cat] || 0;
+      if (cat === 'Ingresos') return;
+      const subs = categoryMap?.[cat] || [];
+      const subSum = subs.reduce((acc, s) => acc + (Number(userBudgetSubs[s]) || 0), 0);
+      const rawCatLimit = Number(userBudgetCats[cat]) || 0;
+      const budget = Math.max(rawCatLimit, subSum);
       const spent = catSpent[cat] || 0;
 
       // Only evaluate if there is a budget or spent amount

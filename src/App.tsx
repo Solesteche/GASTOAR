@@ -2402,13 +2402,23 @@ export default function App() {
 
   // Global Budget calculations
   const globalBudget = useMemo(() => {
-    const totalBudget = (Object.values(budgets?.categories || {}) as (number | undefined)[]).reduce<number>((acc, b) => acc + (b || 0), 0);
+    const rawCats = budgets?.categories || {};
+    const rawSubs = budgets?.subcategories || {};
+    const allCats = new Set<string>([...Object.keys(categoryMap || {}), ...Object.keys(rawCats)]);
+    let totalBudget = 0;
+    allCats.forEach(cat => {
+      if (cat === 'Ingresos') return;
+      const subs = categoryMap?.[cat] || [];
+      const subSum = subs.reduce((acc, s) => acc + (Number(rawSubs[s]) || 0), 0);
+      const rawCatLimit = Number(rawCats[cat]) || 0;
+      totalBudget += Math.max(rawCatLimit, subSum);
+    });
     const totalSpent = (filteredTransactions || [])
-      .filter(t => t && t.tipoTransaccion !== 'ingreso')
-      .reduce<number>((acc, t) => acc + (t.monto || 0), 0);
+      .filter(t => t && t.tipoTransaccion !== 'ingreso' && t.categoria !== 'Ingresos')
+      .reduce<number>((acc, t) => acc + (Number(t.monto) || 0), 0);
     const percentage = totalBudget > 0 ? Math.round((totalSpent / totalBudget) * 100) : 0;
     return { totalBudget, totalSpent, percentage };
-  }, [budgets, filteredTransactions]);
+  }, [budgets, categoryMap, filteredTransactions]);
 
   // Handlers
   const handleSaveTransaction = (txData: Partial<Transaction>) => {

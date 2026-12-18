@@ -335,37 +335,71 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     return (transactions || []).filter(t => {
       if (!t || !t.fecha) return false;
       if (t.fecha < s || t.fecha > e) return false;
+      const isIncome = t.tipoTransaccion === 'ingreso' || t.categoria === 'Ingresos';
+      const txTipo = t.tipo || 'individual';
       if (activeMode === 'individual') {
-        const isCurrent = !t.pagadoPor || !profile?.currentUser || t.pagadoPor === profile?.currentUser;
+        const isCurrent =
+          !t.pagadoPor ||
+          !profile?.currentUser ||
+          t.pagadoPor === profile?.currentUser ||
+          (profileName && t.pagadoPor === profileName);
         if (!isCurrent) return false;
-        if (t.tipo !== 'individual' && t.tipoTransaccion !== 'ingreso') return false;
+        if (txTipo !== 'individual' && !isIncome) return false;
       } else if (activeMode === 'pareja') {
         // En modo pareja se ven todos los gastos compartidos y los ingresos del hogar
-        if (t.tipo !== 'pareja' && t.tipoTransaccion !== 'ingreso') return false;
+        if (txTipo !== 'pareja' && !isIncome) return false;
       }
       return true;
     });
-  }, [transactions, yearNumber, monthNumber, activeMode, profile?.currentUser]);
+  }, [transactions, yearNumber, monthNumber, activeMode, profile?.currentUser, profileName]);
 
-  const monthIncomesList  = useMemo(() => monthTransactions.filter(t => t.tipoTransaccion === 'ingreso'), [monthTransactions]);
-  const monthExpensesList = useMemo(() => monthTransactions.filter(t => t.tipoTransaccion !== 'ingreso'), [monthTransactions]);
+  const monthIncomesList  = useMemo(
+    () => monthTransactions.filter(t => t.tipoTransaccion === 'ingreso' || t.categoria === 'Ingresos'),
+    [monthTransactions]
+  );
+  const monthExpensesList = useMemo(
+    () => monthTransactions.filter(t => t.tipoTransaccion !== 'ingreso' && t.categoria !== 'Ingresos'),
+    [monthTransactions]
+  );
 
-  const totalIncome   = useMemo(() => monthIncomesList.reduce((acc, t) => acc + (t.monto || 0), 0), [monthIncomesList]);
-  const totalExpenses = useMemo(() => monthExpensesList.reduce((acc, t) => acc + (t.monto || 0), 0), [monthExpensesList]);
+  const totalIncome   = useMemo(() => monthIncomesList.reduce((acc, t) => acc + (Number(t.monto) || 0), 0), [monthIncomesList]);
+  const totalExpenses = useMemo(() => monthExpensesList.reduce((acc, t) => acc + (Number(t.monto) || 0), 0), [monthExpensesList]);
 
-  // Presupuesto general configurado o fallback
+  // Presupuesto efectivo por categoría (misma regla que BudgetSection: max(límite categoría, suma subcategorías))
+  const effectiveCategoryBudgets = useMemo<Record<string, number>>(() => {
+    const rawCats = budgets?.categories || {};
+    const rawSubs = budgets?.subcategories || {};
+    const result: Record<string, number> = {};
+
+    const allCats = new Set<string>([
+      ...Object.keys(categoryMap || {}),
+      ...Object.keys(rawCats),
+    ]);
+
+    allCats.forEach(cat => {
+      if (cat === 'Ingresos') return;
+      const subs = categoryMap?.[cat] || [];
+      const subSum = subs.reduce((acc, s) => acc + (Number(rawSubs[s]) || 0), 0);
+      const rawCatLimit = Number(rawCats[cat]) || 0;
+      const effective = Math.max(rawCatLimit, subSum);
+      if (effective > 0) {
+        result[cat] = effective;
+      }
+    });
+
+    return result;
+  }, [budgets, categoryMap]);
+
+  // Presupuesto general configurado o fallback (sin dividir ni recortar el límite real del usuario)
   const generalBudget = useMemo(() => {
-    const categories = budgets?.categories || {};
-    const sumCategories = Object.values(categories).reduce<number>((acc, b) => acc + (Number(b) || 0), 0);
-    if (activeMode === 'individual') {
-      return sumCategories > 0
-        ? Math.round(sumCategories * 0.5)
-        : (totalIncome > 0 ? Math.round(totalIncome * 0.8) : (isDemoMode ? 770000 : 0));
-    }
-    if (sumCategories > 0) return sumCategories;
+    const sumEffective = Object.values(effectiveCategoryBudgets).reduce<number>(
+      (acc, b) => acc + (Number(b) || 0),
+      0
+    );
+    if (sumEffective > 0) return sumEffective;
     if (totalIncome > 0) return totalIncome;
     return isDemoMode ? 770000 : 0;
-  }, [budgets, totalIncome, activeMode, isDemoMode]);
+  }, [effectiveCategoryBudgets, totalIncome, isDemoMode]);
 
   // Saldo inicial configurado en cuentas / billeteras (en moneda principal ARS)
   const walletsInitialBalance = useMemo(() => {
@@ -459,7 +493,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   }, [cashFlowProjection, availableBalance]);
 
   const budgetUsedPercent = generalBudget > 0
-    ? Math.min(100, Math.round((totalExpenses / generalBudget) * 100))
+    ? Math.max(0, Math.round((totalExpenses / generalBudget) * 100))
     : (isDemoMode ? 81 : 0);
 
   // Límite diario & Promedio 7 días
@@ -498,18 +532,17 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
   // Categorías que están en alerta de presupuesto (excedidas >= 100% o alcanzando el umbral >= alertThreshold%)
   const budgetAlertCategories = useMemo(() => {
-    const userBudgetCats = budgets?.categories || {};
     const catSpent: Record<string, number> = {};
 
     (monthExpensesList || []).forEach(t => {
-      if (!t || t.tipoTransaccion === 'ingreso') return;
+      if (!t || t.tipoTransaccion === 'ingreso' || t.categoria === 'Ingresos') return;
       const cat = t.categoria || 'Otros';
-      catSpent[cat] = (catSpent[cat] || 0) + (t.monto || 0);
+      catSpent[cat] = (catSpent[cat] || 0) + (Number(t.monto) || 0);
     });
 
-    const hasConfiguredBudgets = Object.keys(userBudgetCats).length > 0;
+    const configuredEntries = Object.entries(effectiveCategoryBudgets).filter(([, v]) => (Number(v) || 0) > 0);
 
-    if (hasConfiguredBudgets) {
+    if (configuredEntries.length > 0) {
       const list: Array<{
         name: string;
         spent: number;
@@ -521,7 +554,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         emoji: string;
       }> = [];
 
-      Object.entries(userBudgetCats).forEach(([cat, budgetVal]) => {
+      configuredEntries.forEach(([cat, budgetVal]) => {
         const budget = Number(budgetVal) || 0;
         if (budget <= 0) return;
         const spent = catSpent[cat] || 0;
@@ -572,7 +605,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     }
 
     return [];
-  }, [budgets, monthExpensesList, alertThreshold, categoryColors, isDemoMode]);
+  }, [effectiveCategoryBudgets, monthExpensesList, alertThreshold, categoryColors, isDemoMode]);
 
   // Vencimientos dinámicos (con fallback idéntico al diseño de referencia)
   const upcomingBills = useMemo(() => {
@@ -736,7 +769,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   // Math para el Ring del Hero Card (Diámetro ~110px)
   const ringRadius = 42;
   const ringCircumference = 2 * Math.PI * ringRadius;
-  const ringDashOffset = ringCircumference - (budgetUsedPercent / 100) * ringCircumference;
+  const ringClampedPercent = Math.min(100, Math.max(0, budgetUsedPercent));
+  const ringDashOffset = ringCircumference - (ringClampedPercent / 100) * ringCircumference;
 
   return (
     <div className="w-full max-w-5xl mx-auto space-y-3.5 sm:space-y-4.5 pb-16 font-sans transition-colors duration-300 bg-[#FFFFFF]">
@@ -883,7 +917,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 cy="50"
                 r={ringRadius}
                 fill="none"
-                stroke="#FFA234"
+                stroke={budgetUsedPercent > 100 ? '#F95420' : '#FFA234'}
                 strokeWidth="7"
                 strokeLinecap="round"
                 strokeDasharray={ringCircumference}

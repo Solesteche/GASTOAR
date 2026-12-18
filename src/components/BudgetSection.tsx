@@ -106,24 +106,33 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
   const prevMonthDate = new Date(year, month - 1, 1);
   const previousMonthLabel = prevMonthDate.toLocaleDateString('es-AR', { month: 'long', year: 'numeric' });
 
-  const expenses = useMemo(() => transactions.filter(tx => tx && tx.tipoTransaccion !== 'ingreso' && tx.fecha?.startsWith(monthIso)), [transactions, monthIso]);
-  const effectiveExpenses = expenses.length ? expenses : transactions.filter(tx => tx && tx.tipoTransaccion !== 'ingreso');
+  const expenses = useMemo(
+    () =>
+      transactions.filter(
+        tx =>
+          tx &&
+          tx.tipoTransaccion !== 'ingreso' &&
+          tx.categoria !== 'Ingresos' &&
+          tx.fecha?.startsWith(monthIso)
+      ),
+    [transactions, monthIso]
+  );
 
   const spending = useMemo(() => {
     const map: Record<string, number> = {};
-    effectiveExpenses.forEach(tx => { map[tx.categoria] = (map[tx.categoria] || 0) + Number(tx.monto || 0); });
+    expenses.forEach(tx => { map[tx.categoria] = (map[tx.categoria] || 0) + (Number(tx.monto) || 0); });
     return map;
-  }, [effectiveExpenses]);
+  }, [expenses]);
 
   const subSpendingByCategory = useMemo(() => {
     const map: Record<string, Record<string, number>> = {};
-    effectiveExpenses.forEach(tx => {
+    expenses.forEach(tx => {
       if (!tx.categoria || !tx.subcategoria) return;
       if (!map[tx.categoria]) map[tx.categoria] = {};
-      map[tx.categoria][tx.subcategoria] = (map[tx.categoria][tx.subcategoria] || 0) + Number(tx.monto || 0);
+      map[tx.categoria][tx.subcategoria] = (map[tx.categoria][tx.subcategoria] || 0) + (Number(tx.monto) || 0);
     });
     return map;
-  }, [effectiveExpenses]);
+  }, [expenses]);
 
   const catalogOrderMap = useMemo(() => {
     const map: Record<string, number> = {};
