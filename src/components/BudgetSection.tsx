@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { Budgets, CategoryColors, CategoryMap, Transaction } from '../types';
 import { formatCurrency } from '../utils/formatters';
-import { makeSubFavKey, resolveCanonicalCategory, sanitizeBudgetCategories } from '../data/initialData';
+import { isLegacyCategoryAlias, makeSubFavKey, resolveCanonicalCategory, sanitizeBudgetCategories } from '../data/initialData';
 import { BudgetComparisonView } from './BudgetComparisonView';
 import { InflationModeSection } from './InflationModeSection';
 import { BudgetInsightsSection } from './budget/BudgetInsightsSection';
@@ -152,11 +152,18 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
   }, [categoryMap]);
 
   const categories = useMemo(() => {
-    const mapKeys = Object.keys(categoryMap || {});
+    const mapKeys = Object.keys(categoryMap || {}).filter(
+      c => c !== 'Ingresos' && !isLegacyCategoryAlias(c, categoryMap, Object.keys(cleanBudgetCategories))
+    );
     const extras = Array.from(
       new Set([...Object.keys(cleanBudgetCategories), ...Object.keys(spending)])
     )
-      .filter(c => !(c in catalogOrderMap) && c !== 'Ingresos')
+      .filter(
+        c =>
+          !(c in catalogOrderMap) &&
+          c !== 'Ingresos' &&
+          !isLegacyCategoryAlias(c, categoryMap, Object.keys(cleanBudgetCategories))
+      )
       .sort((a, b) => a.localeCompare(b));
     return [...mapKeys, ...extras];
   }, [categoryMap, catalogOrderMap, cleanBudgetCategories, spending]);

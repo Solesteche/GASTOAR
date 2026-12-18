@@ -151,12 +151,39 @@ export function resolveCanonicalCategory(
   return raw;
 }
 
-const isLegacyCategoryAlias = (category: string, categoryMap?: CategoryMap): boolean => {
-  if (categoryMap && category in categoryMap) return false;
+export const isLegacyCategoryAlias = (
+  category: string,
+  categoryMap?: CategoryMap,
+  extraPresentKeys?: Iterable<string>
+): boolean => {
   const norm = normalizeCategoryKey(category);
   const mapped = NORMALIZED_LEGACY_TO_NEW[norm];
   if (!mapped) return false;
-  return normalizeCategoryKey(mapped) !== norm;
+  const mappedNorm = normalizeCategoryKey(mapped);
+  if (mappedNorm === norm) return false;
+
+  // If no map context was provided, any known legacy alias counts as legacy.
+  if (!categoryMap && !extraPresentKeys) return true;
+
+  // If the legacy key is not in categoryMap, it is definitely a stale alias.
+  if (!categoryMap || !(category in categoryMap)) return true;
+
+  // Even when a dirty categoryMap still contains the legacy key, treat it as a
+  // duplicate alias whenever its canonical target also exists in categoryMap
+  // or in the budget keys being checked (e.g. "Alimentación & Bebidas" + "Alimentación").
+  const hasCanonicalInMap = Object.keys(categoryMap).some(
+    (k) => normalizeCategoryKey(k) === mappedNorm
+  );
+  if (hasCanonicalInMap) return true;
+
+  if (extraPresentKeys) {
+    for (const k of extraPresentKeys) {
+      if (normalizeCategoryKey(k) === mappedNorm) return true;
+    }
+  }
+
+  // Compound legacy names (with "&" / "y" / ",") are always v1 defaults.
+  return /[&,]|\s+y\s+/i.test(category);
 };
 
 /**
@@ -172,6 +199,7 @@ export function sanitizeBudgetCategories(
 ): { categories: Record<string, number>; didClean: boolean } {
   const input = rawCategories || {};
   const subsMap = rawSubcategories || {};
+  const inputKeys = Object.keys(input);
   const clean: Record<string, number> = {};
   let didClean = false;
 
@@ -183,7 +211,9 @@ export function sanitizeBudgetCategories(
   // Pass 1: Keep canonical and non-legacy custom category keys.
   const normToCanonical = new Map<string, string>();
   Object.keys(categoryMap || {}).forEach((cat) => {
-    normToCanonical.set(normalizeCategoryKey(cat), cat);
+    if (!isLegacyCategoryAlias(cat, categoryMap, inputKeys)) {
+      normToCanonical.set(normalizeCategoryKey(cat), cat);
+    }
   });
 
   Object.entries(input).forEach(([cat, val]) => {
@@ -191,7 +221,7 @@ export function sanitizeBudgetCategories(
       didClean = true;
       return;
     }
-    if (isLegacyCategoryAlias(cat, categoryMap)) {
+    if (isLegacyCategoryAlias(cat, categoryMap, inputKeys)) {
       didClean = true;
       return;
     }
@@ -301,10 +331,12 @@ export function migrateLegacyCategoryData(
   const keys = Object.keys(currentMap || {});
   const hasLegacyMap = keys.some((k) => isLegacyCategoryAlias(k));
 
-  const nextMap: CategoryMap = hasLegacyMap || keys.length > 8 ? {} : currentMap;
-  if (hasLegacyMap || keys.length > 8) {
+  let nextMap: CategoryMap = currentMap;
+  if (hasLegacyMap) {
+    nextMap = {};
     (Object.entries(DEFAULT_CATEGORY_MAP) as [string, string[]][]).forEach(([cat, subs]) => {
-      nextMap[cat] = [...subs];
+      const existingSubs = Array.isArray(currentMap[cat]) ? currentMap[cat] : [];
+      nextMap[cat] = existingSubs.length > 0 ? Array.from(new Set([...subs, ...existingSubs])) : [...subs];
     });
 
     // Preserve custom user categories that are not part of the legacy defaults
@@ -324,7 +356,7 @@ export function migrateLegacyCategoryData(
       nextMap
     );
     didCleanBudgets = sanitized.didClean;
-    if (didCleanBudgets || hasLegacyMap || keys.length > 8) {
+    if (didCleanBudgets || hasLegacyMap) {
       nextBudgets = {
         ...currentBudgets,
         categories: sanitized.categories,
@@ -333,7 +365,7 @@ export function migrateLegacyCategoryData(
     }
   }
 
-  const didMigrate = hasLegacyMap || keys.length > 8 || didCleanBudgets;
+  const didMigrate = hasLegacyMap || didCleanBudgets;
   return { categoryMap: nextMap, budgets: nextBudgets, didMigrate };
 }
 

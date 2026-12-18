@@ -1556,20 +1556,19 @@ export default function App() {
           });
         }
 
+        let effectiveCategoryMap: CategoryMap = DEFAULT_CATEGORY_MAP;
+        let didMigrateCategoryMap = false;
+        let migratedBudgetsFromMap: Budgets | undefined;
+
         if (data.categoryMap && Object.keys(data.categoryMap as object).length > 0) {
-          const remoteVer = Number(data.categoryCatalogVersion || 0);
-          if (remoteVer < CATEGORY_CATALOG_VERSION) {
-            const migrated = migrateLegacyCategoryData(
-              data.categoryMap as CategoryMap,
-              data.budgets && typeof data.budgets === 'object' ? (data.budgets as Budgets) : undefined
-            );
-            setCategoryMap(migrated.categoryMap);
-            if (migrated.didMigrate && migrated.budgets) {
-              setBudgets(migrated.budgets);
-            }
-          } else {
-            setCategoryMap(data.categoryMap as Record<string, string[]>);
-          }
+          const migrated = migrateLegacyCategoryData(
+            data.categoryMap as CategoryMap,
+            data.budgets && typeof data.budgets === 'object' ? (data.budgets as Budgets) : undefined
+          );
+          effectiveCategoryMap = migrated.categoryMap;
+          didMigrateCategoryMap = migrated.didMigrate;
+          migratedBudgetsFromMap = migrated.budgets;
+          setCategoryMap(effectiveCategoryMap);
         } else {
           setCategoryMap(DEFAULT_CATEGORY_MAP);
         }
@@ -1597,35 +1596,43 @@ export default function App() {
         }
 
         const remoteAppBudgets =
-          data.budgets && typeof data.budgets === 'object'
+          migratedBudgetsFromMap ||
+          (data.budgets && typeof data.budgets === 'object'
             ? (data.budgets as Budgets)
-            : { categories: {}, subcategories: {} };
-        const shouldSkipLegacyBudgetMerge =
-          Number(data.categoryCatalogVersion || 0) < CATEGORY_CATALOG_VERSION &&
-          Boolean(data.categoryMap && Object.keys(data.categoryMap as object).length > 0);
-        if (!shouldSkipLegacyBudgetMerge) {
-          const sanitizedRemote = sanitizeBudgetCategories(
-            remoteAppBudgets.categories,
-            remoteAppBudgets.subcategories,
-            (data.categoryMap as CategoryMap) || categoryMap
-          );
-          const cleanRemoteBudgets: Budgets = {
-            ...remoteAppBudgets,
-            categories: sanitizedRemote.categories,
-          };
-          setBudgets((prev) => {
-            const roomBudgets = latestCoupleRoomRef.current?.sharedBudgets;
-            const withRoom =
-              roomBudgets && hasMeaningfulBudgets(roomBudgets)
-                ? mergeBudgetsForRoom(prev, roomBudgets).merged
-                : prev;
-            const merged = mergeBudgetsForRoom(withRoom, cleanRemoteBudgets).merged;
-            return {
-              ...merged,
-              categories: sanitizeBudgetCategories(merged.categories, merged.subcategories).categories,
-            };
-          });
+            : { categories: {}, subcategories: {} });
+        const sanitizedRemote = sanitizeBudgetCategories(
+          remoteAppBudgets.categories,
+          remoteAppBudgets.subcategories,
+          effectiveCategoryMap
+        );
+        const cleanRemoteBudgets: Budgets = {
+          ...remoteAppBudgets,
+          categories: sanitizedRemote.categories,
+        };
+        if ((didMigrateCategoryMap || sanitizedRemote.didClean) && activeUserId) {
+          syncAppStateToFirestore(activeUserId, {
+            categoryMap: effectiveCategoryMap,
+            budgets: cleanRemoteBudgets,
+            categoryCatalogVersion: CATEGORY_CATALOG_VERSION,
+          }).catch(() => {});
+          syncBudgetsToFirestore(activeUserId, cleanRemoteBudgets).catch(() => {});
         }
+        setBudgets((prev) => {
+          const roomBudgets = latestCoupleRoomRef.current?.sharedBudgets;
+          const withRoom =
+            roomBudgets && hasMeaningfulBudgets(roomBudgets)
+              ? mergeBudgetsForRoom(prev, roomBudgets).merged
+              : prev;
+          const merged = mergeBudgetsForRoom(withRoom, cleanRemoteBudgets).merged;
+          return {
+            ...merged,
+            categories: sanitizeBudgetCategories(
+              merged.categories,
+              merged.subcategories,
+              effectiveCategoryMap
+            ).categories,
+          };
+        });
 
         if (data.profile) {
           const remoteProf = data.profile as CoupleProfile;
@@ -3484,20 +3491,19 @@ export default function App() {
             ? state.transactions as Transaction[]
             : [],
         );
+        let hydratedCategoryMap: CategoryMap = DEFAULT_CATEGORY_MAP;
+        let didMigrateHydratedMap = false;
+        let migratedHydratedBudgets: Budgets | undefined;
+
         if (state.categoryMap && Object.keys(state.categoryMap as object).length > 0) {
-          const ver = Number(state.categoryCatalogVersion || 0);
-          if (ver < CATEGORY_CATALOG_VERSION) {
-            const migrated = migrateLegacyCategoryData(
-              state.categoryMap as CategoryMap,
-              state.budgets && typeof state.budgets === 'object' ? (state.budgets as Budgets) : undefined
-            );
-            setCategoryMap(migrated.categoryMap);
-            if (migrated.didMigrate && migrated.budgets) {
-              setBudgets(migrated.budgets);
-            }
-          } else {
-            setCategoryMap(state.categoryMap as CategoryMap);
-          }
+          const migrated = migrateLegacyCategoryData(
+            state.categoryMap as CategoryMap,
+            state.budgets && typeof state.budgets === 'object' ? (state.budgets as Budgets) : undefined
+          );
+          hydratedCategoryMap = migrated.categoryMap;
+          didMigrateHydratedMap = migrated.didMigrate;
+          migratedHydratedBudgets = migrated.budgets;
+          setCategoryMap(hydratedCategoryMap);
         } else {
           setCategoryMap(DEFAULT_CATEGORY_MAP);
         }
@@ -3513,18 +3519,29 @@ export default function App() {
               }
             : DEFAULT_CATEGORY_COLORS,
         );
-        setBudgets(
-          state.budgets && typeof state.budgets === 'object'
-            ? {
-                ...(state.budgets as Budgets),
-                categories: sanitizeBudgetCategories(
-                  (state.budgets as Budgets).categories,
-                  (state.budgets as Budgets).subcategories,
-                  (state.categoryMap as CategoryMap) || DEFAULT_CATEGORY_MAP
-                ).categories,
-              }
-            : { categories: {}, subcategories: {} },
-        );
+        if (migratedHydratedBudgets || (state.budgets && typeof state.budgets === 'object')) {
+          const rawHydratedBudgets = migratedHydratedBudgets || (state.budgets as Budgets);
+          const sanitizedHydrated = sanitizeBudgetCategories(
+            rawHydratedBudgets.categories,
+            rawHydratedBudgets.subcategories,
+            hydratedCategoryMap
+          );
+          const cleanHydratedBudgets: Budgets = {
+            ...rawHydratedBudgets,
+            categories: sanitizedHydrated.categories,
+          };
+          setBudgets(cleanHydratedBudgets);
+          if (didMigrateHydratedMap || sanitizedHydrated.didClean) {
+            syncAppStateToFirestore(firebaseUser.uid, {
+              categoryMap: hydratedCategoryMap,
+              budgets: cleanHydratedBudgets,
+              categoryCatalogVersion: CATEGORY_CATALOG_VERSION,
+            }).catch(() => {});
+            syncBudgetsToFirestore(firebaseUser.uid, cleanHydratedBudgets).catch(() => {});
+          }
+        } else {
+          setBudgets({ categories: {}, subcategories: {} });
+        }
         setProfile(
           state.profile
             ? {
@@ -3617,9 +3634,38 @@ export default function App() {
             ? (data.transactions as Transaction[]).filter((t: any) => t && !demoTxIds.has(t.id) && !String(t.id).startsWith('tx-'))
             : [];
           setTransactions(cleanTxs);
-          if (data.categoryMap) setCategoryMap(data.categoryMap);
+          const loginMigrated =
+            data.categoryMap && Object.keys(data.categoryMap as object).length > 0
+              ? migrateLegacyCategoryData(
+                  data.categoryMap as CategoryMap,
+                  data.budgets && typeof data.budgets === 'object' ? (data.budgets as Budgets) : undefined
+                )
+              : null;
+          if (loginMigrated) {
+            setCategoryMap(loginMigrated.categoryMap);
+          } else if (data.categoryMap) {
+            setCategoryMap(data.categoryMap);
+          }
           if (data.categoryColors) setCategoryColors(data.categoryColors);
-          if (data.budgets) setBudgets(data.budgets);
+          if (loginMigrated?.budgets) {
+            setBudgets({
+              ...loginMigrated.budgets,
+              categories: sanitizeBudgetCategories(
+                loginMigrated.budgets.categories,
+                loginMigrated.budgets.subcategories,
+                loginMigrated.categoryMap
+              ).categories,
+            });
+          } else if (data.budgets) {
+            setBudgets({
+              ...data.budgets,
+              categories: sanitizeBudgetCategories(
+                data.budgets.categories,
+                data.budgets.subcategories,
+                loginMigrated?.categoryMap || DEFAULT_CATEGORY_MAP
+              ).categories,
+            });
+          }
           if (data.profile) setProfile(data.profile);
           if (Array.isArray(data.settlementHistory)) setSettlementHistory(data.settlementHistory);
           if (Array.isArray(data.goals)) setGoals(data.goals);
@@ -4096,14 +4142,19 @@ export default function App() {
         const state = existingCloudState || existingServerData || {};
         clearPreviousSessionData();
         setTransactions(Array.isArray(state.transactions) ? state.transactions as Transaction[] : []);
+        let googleCategoryMap: CategoryMap = DEFAULT_CATEGORY_MAP;
+        let googleDidMigrate = false;
+        let googleMigratedBudgets: Budgets | undefined;
+
         if (state.categoryMap && Object.keys(state.categoryMap as object).length > 0) {
-          const ver = Number(state.categoryCatalogVersion || 0);
-          if (ver < CATEGORY_CATALOG_VERSION) {
-            const migrated = migrateLegacyCategoryData(state.categoryMap as CategoryMap);
-            setCategoryMap(migrated.categoryMap);
-          } else {
-            setCategoryMap(state.categoryMap as CategoryMap);
-          }
+          const migrated = migrateLegacyCategoryData(
+            state.categoryMap as CategoryMap,
+            state.budgets && typeof state.budgets === 'object' ? (state.budgets as Budgets) : undefined
+          );
+          googleCategoryMap = migrated.categoryMap;
+          googleDidMigrate = migrated.didMigrate;
+          googleMigratedBudgets = migrated.budgets;
+          setCategoryMap(googleCategoryMap);
         } else {
           setCategoryMap(DEFAULT_CATEGORY_MAP);
         }
@@ -4116,11 +4167,29 @@ export default function App() {
             ? { ...(state.categoryColors as CategoryColors), ...DEFAULT_CATEGORY_COLORS }
             : DEFAULT_CATEGORY_COLORS,
         );
-        setBudgets(
-          state.budgets && typeof state.budgets === 'object'
-            ? state.budgets as Budgets
-            : { categories: {}, subcategories: {} },
-        );
+        if (googleMigratedBudgets || (state.budgets && typeof state.budgets === 'object')) {
+          const rawGoogleBudgets = googleMigratedBudgets || (state.budgets as Budgets);
+          const sanitizedGoogle = sanitizeBudgetCategories(
+            rawGoogleBudgets.categories,
+            rawGoogleBudgets.subcategories,
+            googleCategoryMap
+          );
+          const cleanGoogleBudgets: Budgets = {
+            ...rawGoogleBudgets,
+            categories: sanitizedGoogle.categories,
+          };
+          setBudgets(cleanGoogleBudgets);
+          if (googleDidMigrate || sanitizedGoogle.didClean) {
+            syncAppStateToFirestore(user.uid, {
+              categoryMap: googleCategoryMap,
+              budgets: cleanGoogleBudgets,
+              categoryCatalogVersion: CATEGORY_CATALOG_VERSION,
+            }).catch(() => {});
+            syncBudgetsToFirestore(user.uid, cleanGoogleBudgets).catch(() => {});
+          }
+        } else {
+          setBudgets({ categories: {}, subcategories: {} });
+        }
         setSettlementHistory(Array.isArray(state.settlementHistory) ? state.settlementHistory as SettlementRecord[] : []);
         setGoals(Array.isArray(state.goals) ? state.goals as Goal[] : []);
         setSubscriptions(Array.isArray(state.subscriptions) ? state.subscriptions as UserSubscription[] : []);

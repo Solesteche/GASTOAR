@@ -23,7 +23,7 @@ import {
 import { Budgets, CategoryMap, CoupleProfile, Transaction } from '../types';
 import { formatCurrency } from '../utils/formatters';
 import { InflationModeEngine } from '../InflationModeEngine';
-import { sanitizeBudgetCategories } from '../data/initialData';
+import { isLegacyCategoryAlias, sanitizeBudgetCategories } from '../data/initialData';
 
 interface BudgetModalProps {
   isOpen: boolean;
@@ -108,17 +108,23 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
 
   // Total current vs total calculated
   const totalCurrentBudget = useMemo(() => {
-    return Object.keys(categoryMap || {}).reduce<number>((acc, cat) => {
-      const subs = categoryMap[cat] || [];
-      const subSum = subs.reduce((s, sub) => s + (Number(localBudgets.subcategories?.[sub]) || 0), 0);
-      const catVal = Number(localBudgets.categories?.[cat] || 0);
-      return acc + Math.max(catVal, subSum);
-    }, 0);
+    const budgetKeys = Object.keys(localBudgets.categories || {});
+    return Object.keys(categoryMap || {})
+      .filter(cat => cat !== 'Ingresos' && !isLegacyCategoryAlias(cat, categoryMap, budgetKeys))
+      .reduce<number>((acc, cat) => {
+        const subs = categoryMap[cat] || [];
+        const subSum = subs.reduce((s, sub) => s + (Number(localBudgets.subcategories?.[sub]) || 0), 0);
+        const catVal = Number(localBudgets.categories?.[cat] || 0);
+        return acc + Math.max(catVal, subSum);
+      }, 0);
   }, [localBudgets.categories, localBudgets.subcategories, categoryMap]);
 
   // Sort categories when modal opens so categories with budget entered appear first (stable while typing)
   const orderedCategories = useMemo(() => {
-    const keys = Object.keys(categoryMap || {});
+    const budgetKeys = Object.keys(budgets?.categories || {});
+    const keys = Object.keys(categoryMap || {}).filter(
+      cat => cat !== 'Ingresos' && !isLegacyCategoryAlias(cat, categoryMap, budgetKeys)
+    );
     return [...keys].sort((a, b) => {
       const aSubs = (categoryMap[a] || []).reduce((s, sub) => s + (Number(budgets?.subcategories?.[sub]) || 0), 0);
       const bSubs = (categoryMap[b] || []).reduce((s, sub) => s + (Number(budgets?.subcategories?.[sub]) || 0), 0);

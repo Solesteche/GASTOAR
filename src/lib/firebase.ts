@@ -326,12 +326,31 @@ export function listenToBudgets(
 export async function syncAppStateToFirestore(userId: string, state: Record<string, unknown>): Promise<void> {
   const path = `users/${userId}/estado/actual`;
   try {
-    const cleanState = stripUndefinedDeep(state || {});
-    await setDoc(doc(db, 'users', userId, 'estado', 'actual'), {
+    const rawState = { ...(state || {}) };
+    const hasBudgets = Boolean(rawState.budgets && typeof rawState.budgets === 'object');
+    if (hasBudgets) {
+      const b = rawState.budgets as Budgets;
+      rawState.budgets = {
+        ...b,
+        categories: sanitizeBudgetCategories(
+          b.categories,
+          b.subcategories,
+          rawState.categoryMap as Record<string, string[]> | undefined
+        ).categories,
+      };
+    }
+    const hasCategoryMap = Boolean(rawState.categoryMap && typeof rawState.categoryMap === 'object');
+    const cleanState = stripUndefinedDeep(rawState);
+    const payload = {
       ...cleanState,
       userId,
       updatedAt: serverTimestamp(),
-    }, { merge: true });
+    };
+    await setDoc(
+      doc(db, 'users', userId, 'estado', 'actual'),
+      payload,
+      hasBudgets || hasCategoryMap ? { mergeFields: Object.keys(payload) } : { merge: true }
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
