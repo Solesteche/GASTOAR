@@ -84,6 +84,7 @@ export interface WalletTransfer {
 export interface CreditCardConfig {
   id: string;
   tarjetaNombre: string;
+  apodo?: string; // Apodo o referencia opcional (ej. "La negra", "Gastos casa", "4521")
   diaCierre: number; // 1-31
   diaVencimiento: number; // 1-31
   limite?: number;

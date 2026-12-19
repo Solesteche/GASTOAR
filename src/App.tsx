@@ -851,6 +851,12 @@ export default function App() {
     return Array.isArray(saved) ? saved : [];
   });
 
+  const [categoryAliases, setCategoryAliases] = useState<Record<string, string>>(() => {
+    const ownerId = getStoredOwnerId();
+    const saved = readScopedStorage<Record<string, string>>('control_gastos_cat_aliases_v1', ownerId, {});
+    return saved && typeof saved === 'object' ? saved : {};
+  });
+
   const [categoryColors, setCategoryColors] = useState<CategoryColors>(() => {
     const ownerId = getStoredOwnerId();
     const saved = readScopedStorage<CategoryColors>(
@@ -1397,6 +1403,11 @@ export default function App() {
 
   useEffect(() => {
     if (!localStorageOwnerId) return;
+    writeScopedStorage('control_gastos_cat_aliases_v1', localStorageOwnerId, categoryAliases);
+  }, [categoryAliases, localStorageOwnerId]);
+
+  useEffect(() => {
+    if (!localStorageOwnerId) return;
     writeScopedStorage('control_gastos_colors_v6', localStorageOwnerId, categoryColors);
   }, [categoryColors, localStorageOwnerId]);
 
@@ -1584,6 +1595,9 @@ export default function App() {
         }
         if (Array.isArray(data.favoriteCards)) {
           setFavoriteCards(data.favoriteCards.filter((x): x is string => typeof x === 'string'));
+        }
+        if (data.categoryAliases && typeof data.categoryAliases === 'object') {
+          setCategoryAliases(data.categoryAliases as Record<string, string>);
         }
 
         if (data.categoryColors && Object.keys(data.categoryColors as object).length > 0) {
@@ -1802,7 +1816,7 @@ export default function App() {
       try {
         setCloudSyncStatus('syncing');
         await syncAppStateToFirestore(activeUserId, {
-          transactions, categoryMap, categoryColors, budgets, profile,
+          transactions, categoryMap, categoryColors, categoryAliases, budgets, profile,
           settlementHistory, goals, subscriptions, vencimientos,
           wallets, walletTransfers, cardConfigs,
           favoriteCategories, favoriteSubcategories,
@@ -1820,6 +1834,7 @@ export default function App() {
     transactions,
     categoryMap,
     categoryColors,
+    categoryAliases,
     budgets,
     profile,
     settlementHistory,
@@ -2726,11 +2741,16 @@ export default function App() {
     showToast('Plan de cuotas liquidado por completo', 'success');
   };
 
-  const handleAddCategory = (name: string, color: string) => {
-    if (!name.trim() || categoryMap[name]) return;
-    setCategoryMap(prev => ({ ...prev, [name.trim()]: ['General'] }));
-    setCategoryColors(prev => ({ ...prev, [name.trim()]: color }));
-    showToast(`Categoría "${name}" creada`, 'success');
+  const handleAddCategory = (name: string, color: string, alias?: string) => {
+    const trimmed = name.trim();
+    if (!trimmed || categoryMap[trimmed]) return;
+    setCategoryMap(prev => ({ ...prev, [trimmed]: ['General'] }));
+    setCategoryColors(prev => ({ ...prev, [trimmed]: color }));
+    const trimmedAlias = (alias || '').trim();
+    if (trimmedAlias) {
+      setCategoryAliases(prev => ({ ...prev, [trimmed]: trimmedAlias }));
+    }
+    showToast(`Categoría "${trimmed}" creada`, 'success');
   };
 
   const handleAddSubcategory = (catName: string, subcatName: string) => {
@@ -2745,6 +2765,12 @@ export default function App() {
 
   const handleDeleteCategory = (catName: string) => {
     setCategoryMap(prev => {
+      const next = { ...prev };
+      delete next[catName];
+      return next;
+    });
+    setCategoryAliases(prev => {
+      if (!(catName in prev)) return prev;
       const next = { ...prev };
       delete next[catName];
       return next;
@@ -2814,6 +2840,13 @@ export default function App() {
   const handleResetDefaultCategories = () => {
     setCategoryMap(DEFAULT_CATEGORY_MAP);
     setCategoryColors(prev => ({ ...prev, ...DEFAULT_CATEGORY_COLORS }));
+    setCategoryAliases(prev => {
+      const next: Record<string, string> = {};
+      Object.entries(prev).forEach(([k, v]) => {
+        if (k in DEFAULT_CATEGORY_MAP && typeof v === 'string' && v) next[k] = v;
+      });
+      return next;
+    });
     setFavoriteCategories(prev => prev.filter(c => c in DEFAULT_CATEGORY_MAP));
     setFavoriteSubcategories(prev =>
       prev.filter(k => {
@@ -2827,38 +2860,74 @@ export default function App() {
     showToast('Catálogo simplificado restaurado (8 categorías)', 'success');
   };
 
-  const handleRenameCategory = (oldName: string, newName: string) => {
-    const trimmed = newName.trim();
-    if (!trimmed || trimmed === oldName || !categoryMap[oldName] || categoryMap[trimmed]) return;
-    setCategoryMap(prev => {
-      const next: CategoryMap = {};
-      (Object.entries(prev) as [string, string[]][]).forEach(([k, v]) => {
-        next[k === oldName ? trimmed : k] = v;
+  const handleRenameCategory = (oldName: string, newName: string, alias?: string, color?: string) => {
+    const trimmed = newName.trim() || oldName;
+    if (!categoryMap[oldName]) return;
+    const isRenaming = trimmed !== oldName;
+    if (isRenaming && categoryMap[trimmed]) {
+      showToast(`Ya existe una categoría llamada "${trimmed}"`, 'error');
+      return;
+    }
+
+    if (isRenaming) {
+      setCategoryMap(prev => {
+        const next: CategoryMap = {};
+        (Object.entries(prev) as [string, string[]][]).forEach(([k, v]) => {
+          next[k === oldName ? trimmed : k] = v;
+        });
+        return next;
       });
-      return next;
-    });
-    setCategoryColors(prev => {
-      const next = { ...prev };
-      if (oldName in next) {
+      setCategoryColors(prev => {
+        const next = { ...prev };
+        if (color) {
+          next[trimmed] = color;
+          if (oldName !== trimmed) delete next[oldName];
+        } else if (oldName in next) {
+          next[trimmed] = next[oldName];
+          delete next[oldName];
+        }
+        return next;
+      });
+      setFavoriteCategories(prev => prev.map(c => (c === oldName ? trimmed : c)));
+      setFavoriteSubcategories(prev =>
+        prev.map(k => (k.startsWith(`${oldName}::`) ? `${trimmed}::${k.slice(oldName.length + 2)}` : k))
+      );
+      setBudgets(prev => {
+        const nextCats = { ...(prev.categories || {}) };
+        if (oldName in nextCats) {
+          nextCats[trimmed] = nextCats[oldName];
+          delete nextCats[oldName];
+        }
+        return { ...prev, categories: nextCats, updatedAt: Date.now() };
+      });
+      setTransactions(prev => prev.map(tx => tx.categoria === oldName ? { ...tx, categoria: trimmed } : tx));
+    } else if (color) {
+      setCategoryColors(prev => ({ ...prev, [oldName]: color }));
+    }
+
+    if (alias !== undefined) {
+      const trimmedAlias = alias.trim();
+      setCategoryAliases(prev => {
+        const next = { ...prev };
+        if (isRenaming) delete next[oldName];
+        if (trimmedAlias) {
+          next[trimmed] = trimmedAlias;
+        } else {
+          delete next[trimmed];
+        }
+        return next;
+      });
+    } else if (isRenaming) {
+      setCategoryAliases(prev => {
+        if (!(oldName in prev)) return prev;
+        const next = { ...prev };
         next[trimmed] = next[oldName];
         delete next[oldName];
-      }
-      return next;
-    });
-    setFavoriteCategories(prev => prev.map(c => (c === oldName ? trimmed : c)));
-    setFavoriteSubcategories(prev =>
-      prev.map(k => (k.startsWith(`${oldName}::`) ? `${trimmed}::${k.slice(oldName.length + 2)}` : k))
-    );
-    setBudgets(prev => {
-      const nextCats = { ...(prev.categories || {}) };
-      if (oldName in nextCats) {
-        nextCats[trimmed] = nextCats[oldName];
-        delete nextCats[oldName];
-      }
-      return { ...prev, categories: nextCats, updatedAt: Date.now() };
-    });
-    setTransactions(prev => prev.map(tx => tx.categoria === oldName ? { ...tx, categoria: trimmed } : tx));
-    showToast(`Categoría renombrada a "${trimmed}"`, 'success');
+        return next;
+      });
+    }
+
+    showToast(isRenaming ? `Categoría actualizada a "${trimmed}"` : `Categoría "${trimmed}" actualizada`, 'success');
   };
 
   const handleRenameSubcategory = (catName: string, oldSubName: string, newSubName: string) => {
@@ -3511,6 +3580,11 @@ export default function App() {
         setFavoriteSubcategories(Array.isArray(state.favoriteSubcategories) ? state.favoriteSubcategories as string[] : []);
         setFavoritePaymentMethods(Array.isArray(state.favoritePaymentMethods) ? state.favoritePaymentMethods as PaymentMethod[] : []);
         setFavoriteCards(Array.isArray(state.favoriteCards) ? state.favoriteCards as string[] : []);
+        setCategoryAliases(
+          state.categoryAliases && typeof state.categoryAliases === 'object'
+            ? (state.categoryAliases as Record<string, string>)
+            : {}
+        );
         setCategoryColors(
           state.categoryColors && Object.keys(state.categoryColors as object).length > 0
             ? {
@@ -4162,6 +4236,11 @@ export default function App() {
         setFavoriteSubcategories(Array.isArray(state.favoriteSubcategories) ? state.favoriteSubcategories as string[] : []);
         setFavoritePaymentMethods(Array.isArray(state.favoritePaymentMethods) ? state.favoritePaymentMethods as PaymentMethod[] : []);
         setFavoriteCards(Array.isArray(state.favoriteCards) ? state.favoriteCards as string[] : []);
+        setCategoryAliases(
+          state.categoryAliases && typeof state.categoryAliases === 'object'
+            ? (state.categoryAliases as Record<string, string>)
+            : {}
+        );
         setCategoryColors(
           state.categoryColors && Object.keys(state.categoryColors as object).length > 0
             ? { ...(state.categoryColors as CategoryColors), ...DEFAULT_CATEGORY_COLORS }
@@ -4698,7 +4777,28 @@ export default function App() {
               }}
               onSaveCardConfigs={(configs) => {
                 setCardConfigs(configs);
-                showToast('Configuración de cierres y vencimientos guardada', 'success');
+                showToast('Configuración de tarjetas guardada', 'success');
+              }}
+              onRenameCard={(oldName, newName) => {
+                const trimmedOld = oldName.trim();
+                const trimmedNew = newName.trim();
+                if (!trimmedOld || !trimmedNew || trimmedOld === trimmedNew) return;
+                const oldLower = trimmedOld.toLowerCase();
+                setFavoriteCards((prev) => {
+                  const replaced = prev.map((c) => (c.toLowerCase() === oldLower ? trimmedNew : c));
+                  return Array.from(new Set(replaced));
+                });
+                setTransactions((prev) => {
+                  let changed = false;
+                  const next = prev.map((tx) => {
+                    if (tx.tarjetaNombre && tx.tarjetaNombre.toLowerCase() === oldLower) {
+                      changed = true;
+                      return { ...tx, tarjetaNombre: trimmedNew, updatedAt: Date.now() };
+                    }
+                    return tx;
+                  });
+                  return changed ? next : prev;
+                });
               }}
               onToggleFavoritePaymentMethod={handleToggleFavoritePaymentMethod}
               onToggleFavoriteCard={handleToggleFavoriteCard}
@@ -4826,11 +4926,13 @@ export default function App() {
             <CategoriesSection
               categoryMap={categoryMap}
               categoryColors={categoryColors}
+              categoryAliases={categoryAliases}
               favoriteCategories={favoriteCategories}
               favoriteSubcategories={favoriteSubcategories}
               canManageCategories={canManageCategories}
               onUpgradePlan={() => setActiveTab('subscriptions')}
               onAddCategory={handleAddCategory}
+              onRenameCategory={handleRenameCategory}
               onAddSubcategory={handleAddSubcategory}
               onDeleteCategory={handleDeleteCategory}
               onDeleteSubcategory={handleDeleteSubcategory}
@@ -5261,9 +5363,11 @@ export default function App() {
         onClose={() => setIsCategoryModalOpen(false)}
         categoryMap={categoryMap}
         categoryColors={categoryColors}
+        categoryAliases={categoryAliases}
         canManageCategories={canManageCategories}
         onUpgradePlan={() => setActiveTab('subscriptions')}
         onAddCategory={handleAddCategory}
+        onRenameCategory={handleRenameCategory}
         onAddSubcategory={handleAddSubcategory}
         onDeleteCategory={handleDeleteCategory}
         onDeleteSubcategory={handleDeleteSubcategory}

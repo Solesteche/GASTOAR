@@ -49,6 +49,7 @@ interface WalletsSectionProps {
   onSaveWallets: (wallets: WalletAccount[]) => void;
   onSaveTransfers: (transfers: WalletTransfer[]) => void;
   onSaveCardConfigs?: (configs: CreditCardConfig[]) => void;
+  onRenameCard?: (oldName: string, newName: string) => void;
   onToggleFavoritePaymentMethod?: (method: PaymentMethod) => void;
   onToggleFavoriteCard?: (cardName: string) => void;
   onSaveTransaction?: (tx: Partial<Transaction>) => void;
@@ -197,6 +198,7 @@ export const WalletsSection: React.FC<WalletsSectionProps> = ({
   onSaveWallets,
   onSaveTransfers,
   onSaveCardConfigs,
+  onRenameCard,
   onToggleFavoritePaymentMethod,
   onToggleFavoriteCard,
   onSaveTransaction,
@@ -205,7 +207,13 @@ export const WalletsSection: React.FC<WalletsSectionProps> = ({
   const [activeView, setActiveView] = useState<'accounts' | 'cards'>('accounts');
   const [isAddingCard, setIsAddingCard] = useState(false);
   const [newCardName, setNewCardName] = useState('');
+  const [newCardAlias, setNewCardAlias] = useState('');
+  const [newCardCloseDay, setNewCardCloseDay] = useState('24');
+  const [newCardDueDay, setNewCardDueDay] = useState('6');
+  const [newCardLimit, setNewCardLimit] = useState('');
   const [editingCardConfig, setEditingCardConfig] = useState<string | null>(null);
+  const [editCardName, setEditCardName] = useState('');
+  const [editCardAlias, setEditCardAlias] = useState('');
   const [editCloseDay, setEditCloseDay] = useState('24');
   const [editDueDay, setEditDueDay] = useState('6');
   const [editLimit, setEditLimit] = useState('');
@@ -240,27 +248,89 @@ export const WalletsSection: React.FC<WalletsSectionProps> = ({
     });
   }, [favoritePaymentMethods]);
 
-  const handleSaveCardDates = (cardName: string) => {
+  const resetAddCardForm = () => {
+    setNewCardName('');
+    setNewCardAlias('');
+    setNewCardCloseDay('24');
+    setNewCardDueDay('6');
+    setNewCardLimit('');
+  };
+
+  const handleAddNewCard = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const trimmedName = newCardName.trim();
+    if (!trimmedName) return;
+
+    const trimmedAlias = newCardAlias.trim() || undefined;
+    const diaCierre = Math.min(31, Math.max(1, parseInt(newCardCloseDay, 10) || 24));
+    const diaVencimiento = Math.min(31, Math.max(1, parseInt(newCardDueDay, 10) || 6));
+    const limite = parseFloat(newCardLimit) || undefined;
+
+    if (onSaveCardConfigs) {
+      const existingIdx = cardConfigs.findIndex(
+        (c) => c.tarjetaNombre.toLowerCase() === trimmedName.toLowerCase()
+      );
+      const next = [...cardConfigs];
+      const updated: CreditCardConfig = {
+        id: existingIdx >= 0 ? next[existingIdx].id : `card-${Date.now()}`,
+        tarjetaNombre: trimmedName,
+        apodo: trimmedAlias,
+        diaCierre,
+        diaVencimiento,
+        limite,
+      };
+      if (existingIdx >= 0) next[existingIdx] = updated;
+      else next.push(updated);
+      onSaveCardConfigs(next);
+    }
+
+    if (onToggleFavoriteCard && !favoriteCards.some((c) => c.toLowerCase() === trimmedName.toLowerCase())) {
+      onToggleFavoriteCard(trimmedName);
+    }
+
+    resetAddCardForm();
+    setIsAddingCard(false);
+    onShowToast?.(`Tarjeta "${trimmedName}" agregada`);
+  };
+
+  const handleSaveCardDates = (originalCardName: string) => {
     if (!onSaveCardConfigs) return;
+    const nextCardName = editCardName.trim() || originalCardName;
+    const nextAlias = editCardAlias.trim() || undefined;
     const diaCierre = Math.min(31, Math.max(1, parseInt(editCloseDay, 10) || 24));
     const diaVencimiento = Math.min(31, Math.max(1, parseInt(editDueDay, 10) || 6));
     const limite = parseFloat(editLimit) || undefined;
+    const origLower = originalCardName.toLowerCase();
     const existingIdx = cardConfigs.findIndex(
-      (c) => c.tarjetaNombre.toLowerCase() === cardName.toLowerCase()
+      (c) => c.tarjetaNombre.toLowerCase() === origLower
     );
     const next = [...cardConfigs];
     const updated: CreditCardConfig = {
       id: existingIdx >= 0 ? next[existingIdx].id : `card-${Date.now()}`,
-      tarjetaNombre: cardName,
+      tarjetaNombre: nextCardName,
+      apodo: nextAlias,
       diaCierre,
       diaVencimiento,
       limite,
     };
-    if (existingIdx >= 0) next[existingIdx] = updated;
-    else next.push(updated);
-    onSaveCardConfigs(next);
+    if (existingIdx >= 0) {
+      next[existingIdx] = updated;
+    } else {
+      next.push(updated);
+    }
+    // Remove duplicate config if user renamed onto an existing name
+    const deduped = next.filter(
+      (item, idx) =>
+        item.id === updated.id ||
+        item.tarjetaNombre.toLowerCase() !== nextCardName.toLowerCase() ||
+        idx === existingIdx
+    );
+    onSaveCardConfigs(deduped);
+    if (nextCardName !== originalCardName) {
+      onRenameCard?.(originalCardName, nextCardName);
+    }
     setEditingCardConfig(null);
-    onShowToast?.(`Fechas de ${cardName} guardadas`);
+    onShowToast?.(`Tarjeta "${nextCardName}" actualizada`);
   };
 
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
@@ -639,13 +709,13 @@ export const WalletsSection: React.FC<WalletsSectionProps> = ({
             <button
               type="button"
               onClick={() => {
-                setNewCardName('');
+                resetAddCardForm();
                 setIsAddingCard((prev) => !prev);
               }}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#6936F5] hover:bg-[#5b2bd9] text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>{isAddingCard ? 'Cerrar selector' : 'Agregar Tarjeta'}</span>
+              <span>{isAddingCard ? 'Cerrar formulario' : 'Agregar Tarjeta'}</span>
             </button>
           )}
         </div>
@@ -731,48 +801,140 @@ export const WalletsSection: React.FC<WalletsSectionProps> = ({
 
           {/* My Credit Cards */}
           <section className="rounded-3xl bg-white dark:bg-[#16072b] border border-slate-200/80 dark:border-purple-900/40 p-4 sm:p-5 shadow-xs space-y-4 min-w-0 overflow-hidden">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0">
+            <div className="flex items-start justify-between gap-2 min-w-0">
               <div className="min-w-0">
                 <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <CreditCard className="w-4 h-4 text-[#6936F5] dark:text-purple-400 shrink-0" />
                   <span>Mis tarjetas de crédito</span>
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-purple-200/60">
-                  Al registrar un gasto en Crédito solo se muestran tus favoritas; el resto de los 72 bancos queda oculto en &ldquo;+ Otra tarjeta&rdquo;.
+                  Podés dar de alta la tarjeta que quieras, editar su nombre y ponerle un apodo o referencia.
                 </p>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  resetAddCardForm();
+                  setIsAddingCard((prev) => !prev);
+                }}
+                className="w-9 h-9 rounded-xl bg-[#6936F5] hover:bg-[#5b2bd9] text-white flex items-center justify-center shrink-0 shadow-xs transition-colors cursor-pointer"
+                title={isAddingCard ? 'Cerrar alta de tarjeta' : 'Agregar tarjeta'}
+                aria-label={isAddingCard ? 'Cerrar alta de tarjeta' : 'Agregar tarjeta'}
+              >
+                {isAddingCard ? <X className="w-4 h-4" /> : <Plus className="w-4.5 h-4.5 stroke-[2.5]" />}
+              </button>
             </div>
 
             {isAddingCard && (
-              <div className="p-3.5 sm:p-4 rounded-2xl bg-purple-50/60 dark:bg-[#120524] border border-purple-200/80 dark:border-purple-800/50 space-y-3 min-w-0 overflow-hidden">
+              <form
+                onSubmit={handleAddNewCard}
+                className="p-3.5 sm:p-4 rounded-2xl bg-purple-50/60 dark:bg-[#120524] border border-purple-200/80 dark:border-purple-800/50 space-y-3 min-w-0 overflow-hidden"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-extrabold text-[#3B0C80] dark:text-purple-200">
+                    Alta de nueva tarjeta
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetAddCardForm();
+                      setIsAddingCard(false);
+                    }}
+                    className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+
                 <BankCardSelect
                   value={newCardName}
                   onChange={setNewCardName}
-                  label="Buscar y agregar tarjeta a Mis favoritas"
+                  label="Elegir del catálogo o escribir nombre propio"
                   showQuickChips={false}
                   favoriteCards={favoriteCards}
-                  onToggleFavoriteCard={onToggleFavoriteCard}
                   defaultExpandedCatalog={true}
                 />
-                {newCardName.trim() && (
-                  <div className="flex items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!favoriteCards.includes(newCardName.trim())) {
-                          onToggleFavoriteCard?.(newCardName.trim());
-                        }
-                        setNewCardName('');
-                        setIsAddingCard(false);
-                      }}
-                      className="px-4 py-2 rounded-xl bg-[#6936F5] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Star className="w-3.5 h-3.5 fill-amber-300 text-amber-300" />
-                      <span>Guardar como favorita</span>
-                    </button>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 min-w-0">
+                  <div className="min-w-0">
+                    <label className="block text-[10px] font-bold text-slate-600 dark:text-purple-200/80 mb-0.5">
+                      Nombre de la tarjeta *
+                    </label>
+                    <input
+                      type="text"
+                      value={newCardName}
+                      onChange={(e) => setNewCardName(e.target.value)}
+                      placeholder="Ej: Visa Galicia, Naranja X, Amex..."
+                      required
+                      className="w-full min-w-0 px-3 py-2 rounded-xl bg-white dark:bg-[#190731] border border-slate-200 dark:border-purple-900/50 text-xs font-bold text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#6936F5]/30"
+                    />
                   </div>
-                )}
-              </div>
+                  <div className="min-w-0">
+                    <label className="block text-[10px] font-bold text-slate-600 dark:text-purple-200/80 mb-0.5">
+                      Apodo o referencia (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={newCardAlias}
+                      onChange={(e) => setNewCardAlias(e.target.value)}
+                      placeholder="Ej: La negra, Gastos casa, fin 4521"
+                      className="w-full min-w-0 px-3 py-2 rounded-xl bg-white dark:bg-[#190731] border border-slate-200 dark:border-purple-900/50 text-xs font-medium text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#6936F5]/30"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 min-w-0">
+                  <div className="min-w-0">
+                    <label className="block text-[10px] font-bold text-slate-500 dark:text-purple-200/70 mb-0.5">
+                      Día cierre
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={31}
+                      value={newCardCloseDay}
+                      onChange={(e) => setNewCardCloseDay(e.target.value)}
+                      className="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#190731] border border-slate-200 dark:border-purple-900/50 text-xs font-bold text-slate-800 dark:text-white"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <label className="block text-[10px] font-bold text-slate-500 dark:text-purple-200/70 mb-0.5">
+                      Día vence
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={31}
+                      value={newCardDueDay}
+                      onChange={(e) => setNewCardDueDay(e.target.value)}
+                      className="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#190731] border border-slate-200 dark:border-purple-900/50 text-xs font-bold text-slate-800 dark:text-white"
+                    />
+                  </div>
+                  <div className="col-span-2 sm:col-span-1 min-w-0">
+                    <label className="block text-[10px] font-bold text-slate-500 dark:text-purple-200/70 mb-0.5">
+                      Límite ($)
+                    </label>
+                    <input
+                      type="number"
+                      value={newCardLimit}
+                      onChange={(e) => setNewCardLimit(e.target.value)}
+                      placeholder="Opcional"
+                      className="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#190731] border border-slate-200 dark:border-purple-900/50 text-xs font-bold text-slate-800 dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="submit"
+                    disabled={!newCardName.trim()}
+                    className="px-4 py-2 rounded-xl bg-[#6936F5] hover:bg-[#5b2bd9] disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Guardar tarjeta</span>
+                  </button>
+                </div>
+              </form>
             )}
 
             {knownCards.length === 0 ? (
@@ -780,7 +942,7 @@ export const WalletsSection: React.FC<WalletsSectionProps> = ({
                 <CreditCard className="w-7 h-7 text-slate-300 mx-auto" />
                 <p className="text-sm font-bold text-slate-700 dark:text-slate-100">Todavía no guardaste tarjetas</p>
                 <p className="text-xs text-slate-500 dark:text-purple-200/60">
-                  Tocá &ldquo;Agregar Tarjeta&rdquo; para elegir solo las 1 a 3 tarjetas que realmente usás.
+                  Tocá el botón &ldquo;+&rdquo; para dar de alta cualquier tarjeta y ponerle su apodo o referencia.
                 </p>
               </div>
             ) : (
@@ -806,8 +968,15 @@ export const WalletsSection: React.FC<WalletsSectionProps> = ({
                             <CreditCard className="w-4 h-4" />
                           </div>
                           <div className="min-w-0">
-                            <p className="text-sm font-bold text-slate-900 dark:text-white truncate">{cardName}</p>
-                            <p className="text-[11px] text-slate-500 dark:text-purple-200/60">
+                            <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                              {cardName}
+                              {cfg?.apodo ? (
+                                <span className="font-semibold text-[#6936F5] dark:text-purple-300">
+                                  {' '}({cfg.apodo})
+                                </span>
+                              ) : null}
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-purple-200/60 truncate">
                               {cfg
                                 ? `Cierre día ${cfg.diaCierre} · Vence día ${cfg.diaVencimiento}`
                                 : 'Sin fecha de cierre configurada'}
@@ -837,13 +1006,15 @@ export const WalletsSection: React.FC<WalletsSectionProps> = ({
                                   setEditingCardConfig(null);
                                 } else {
                                   setEditingCardConfig(cardName);
+                                  setEditCardName(cardName);
+                                  setEditCardAlias(cfg?.apodo || '');
                                   setEditCloseDay(String(cfg?.diaCierre || 24));
                                   setEditDueDay(String(cfg?.diaVencimiento || 6));
                                   setEditLimit(cfg?.limite ? String(cfg.limite) : '');
                                 }
                               }}
                               className="p-1.5 rounded-xl text-slate-400 hover:text-[#6936F5] hover:bg-purple-50 dark:hover:bg-purple-950/50 transition-colors cursor-pointer"
-                              title="Configurar cierre y vencimiento"
+                              title="Editar nombre, apodo, cierre y vencimiento"
                             >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
@@ -852,40 +1023,70 @@ export const WalletsSection: React.FC<WalletsSectionProps> = ({
                       </div>
 
                       {isEditing && (
-                        <div className="pt-2 border-t border-slate-200/80 dark:border-purple-900/40 grid grid-cols-2 sm:grid-cols-3 gap-2 min-w-0">
-                          <div className="min-w-0">
-                            <label className="block text-[10px] font-bold text-slate-500 dark:text-purple-200/70 mb-0.5">Día cierre</label>
-                            <input
-                              type="number"
-                              min={1}
-                              max={31}
-                              value={editCloseDay}
-                              onChange={(e) => setEditCloseDay(e.target.value)}
-                              className="w-full min-w-0 px-2 py-1.5 rounded-lg bg-white dark:bg-[#190731] border border-slate-200 dark:border-purple-900/50 text-xs font-bold text-slate-800 dark:text-white"
-                            />
+                        <div className="pt-2.5 border-t border-slate-200/80 dark:border-purple-900/40 space-y-2.5 min-w-0">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
+                            <div className="min-w-0">
+                              <label className="block text-[10px] font-bold text-slate-500 dark:text-purple-200/70 mb-0.5">
+                                Nombre de la tarjeta
+                              </label>
+                              <input
+                                type="text"
+                                value={editCardName}
+                                onChange={(e) => setEditCardName(e.target.value)}
+                                placeholder="Ej: Visa Santander"
+                                className="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#190731] border border-slate-200 dark:border-purple-900/50 text-xs font-bold text-slate-800 dark:text-white"
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <label className="block text-[10px] font-bold text-slate-500 dark:text-purple-200/70 mb-0.5">
+                                Apodo / referencia (opcional)
+                              </label>
+                              <input
+                                type="text"
+                                value={editCardAlias}
+                                onChange={(e) => setEditCardAlias(e.target.value)}
+                                placeholder="Ej: La negra, fin 4521"
+                                className="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#190731] border border-slate-200 dark:border-purple-900/50 text-xs font-medium text-slate-800 dark:text-white"
+                              />
+                            </div>
                           </div>
-                          <div className="min-w-0">
-                            <label className="block text-[10px] font-bold text-slate-500 dark:text-purple-200/70 mb-0.5">Día vence</label>
-                            <input
-                              type="number"
-                              min={1}
-                              max={31}
-                              value={editDueDay}
-                              onChange={(e) => setEditDueDay(e.target.value)}
-                              className="w-full min-w-0 px-2 py-1.5 rounded-lg bg-white dark:bg-[#190731] border border-slate-200 dark:border-purple-900/50 text-xs font-bold text-slate-800 dark:text-white"
-                            />
+
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 min-w-0">
+                            <div className="min-w-0">
+                              <label className="block text-[10px] font-bold text-slate-500 dark:text-purple-200/70 mb-0.5">Día cierre</label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={31}
+                                value={editCloseDay}
+                                onChange={(e) => setEditCloseDay(e.target.value)}
+                                className="w-full min-w-0 px-2 py-1.5 rounded-lg bg-white dark:bg-[#190731] border border-slate-200 dark:border-purple-900/50 text-xs font-bold text-slate-800 dark:text-white"
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <label className="block text-[10px] font-bold text-slate-500 dark:text-purple-200/70 mb-0.5">Día vence</label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={31}
+                                value={editDueDay}
+                                onChange={(e) => setEditDueDay(e.target.value)}
+                                className="w-full min-w-0 px-2 py-1.5 rounded-lg bg-white dark:bg-[#190731] border border-slate-200 dark:border-purple-900/50 text-xs font-bold text-slate-800 dark:text-white"
+                              />
+                            </div>
+                            <div className="col-span-2 sm:col-span-1 min-w-0">
+                              <label className="block text-[10px] font-bold text-slate-500 dark:text-purple-200/70 mb-0.5">Límite ($)</label>
+                              <input
+                                type="number"
+                                value={editLimit}
+                                onChange={(e) => setEditLimit(e.target.value)}
+                                placeholder="Opcional"
+                                className="w-full min-w-0 px-2 py-1.5 rounded-lg bg-white dark:bg-[#190731] border border-slate-200 dark:border-purple-900/50 text-xs font-bold text-slate-800 dark:text-white"
+                              />
+                            </div>
                           </div>
-                          <div className="col-span-2 sm:col-span-1 min-w-0">
-                            <label className="block text-[10px] font-bold text-slate-500 dark:text-purple-200/70 mb-0.5">Límite ($)</label>
-                            <input
-                              type="number"
-                              value={editLimit}
-                              onChange={(e) => setEditLimit(e.target.value)}
-                              placeholder="Opcional"
-                              className="w-full min-w-0 px-2 py-1.5 rounded-lg bg-white dark:bg-[#190731] border border-slate-200 dark:border-purple-900/50 text-xs font-bold text-slate-800 dark:text-white"
-                            />
-                          </div>
-                          <div className="col-span-2 sm:col-span-3 flex items-center justify-end gap-2 pt-1">
+
+                          <div className="flex items-center justify-end gap-2 pt-1">
                             <button
                               type="button"
                               onClick={() => setEditingCardConfig(null)}

@@ -7,7 +7,8 @@ import {
   Lock,
   Sparkles,
   ArrowRight,
-  ShieldCheck
+  ShieldCheck,
+  Pencil
 } from 'lucide-react';
 import { CategoryColors, CategoryMap } from '../types';
 
@@ -16,9 +17,11 @@ interface CategoryManagerModalProps {
   onClose: () => void;
   categoryMap: CategoryMap;
   categoryColors: CategoryColors;
+  categoryAliases?: Record<string, string>;
   canManageCategories?: boolean;
   onUpgradePlan?: () => void;
-  onAddCategory?: (name: string, color: string) => void;
+  onAddCategory?: (name: string, color: string, alias?: string) => void;
+  onRenameCategory?: (oldName: string, newName: string, alias?: string, color?: string) => void;
   onSaveCategory?: (catName: string, subcatName: string, color: string) => void;
   onAddSubcategory: (catName: string, subcatName: string) => void;
   onDeleteCategory: (catName: string) => void;
@@ -30,9 +33,11 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
   onClose,
   categoryMap,
   categoryColors,
+  categoryAliases = {},
   canManageCategories = true,
   onUpgradePlan,
   onAddCategory,
+  onRenameCategory,
   onSaveCategory,
   onAddSubcategory,
   onDeleteCategory,
@@ -40,9 +45,14 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
 }) => {
   const [actionType, setActionType] = useState<'new_cat' | 'add_sub'>('new_cat');
   const [newCatName, setNewCatName] = useState('');
+  const [newCatAlias, setNewCatAlias] = useState('');
   const [newCatColor, setNewCatColor] = useState('#3b82f6');
   const [targetCategory, setTargetCategory] = useState(Object.keys(categoryMap)[0] || '');
   const [newSubcatName, setNewSubcatName] = useState('');
+  const [editingCat, setEditingCat] = useState<string | null>(null);
+  const [editCatName, setEditCatName] = useState('');
+  const [editCatAlias, setEditCatAlias] = useState('');
+  const [editCatColor, setEditCatColor] = useState('#3b82f6');
 
   if (!isOpen) return null;
 
@@ -53,7 +63,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
     if (actionType === 'new_cat') {
       if (!newCatName.trim()) return;
       if (onAddCategory) {
-        onAddCategory(newCatName.trim(), newCatColor);
+        onAddCategory(newCatName.trim(), newCatColor, newCatAlias.trim());
       } else if (onSaveCategory) {
         onSaveCategory(newCatName.trim(), newSubcatName.trim() || 'General', newCatColor);
       }
@@ -61,12 +71,19 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
         onAddSubcategory(newCatName.trim(), newSubcatName.trim());
       }
       setNewCatName('');
+      setNewCatAlias('');
       setNewSubcatName('');
     } else {
       if (!targetCategory || !newSubcatName.trim()) return;
       onAddSubcategory(targetCategory, newSubcatName.trim());
       setNewSubcatName('');
     }
+  };
+
+  const handleSaveEdit = (originalCat: string) => {
+    if (!onRenameCategory) return;
+    onRenameCategory(originalCat, editCatName.trim() || originalCat, editCatAlias.trim(), editCatColor);
+    setEditingCat(null);
   };
 
   return (
@@ -182,6 +199,19 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
 
                   <div>
                     <label className="block text-xs font-bold text-[#2E0854] mb-1">
+                      Apodo o referencia (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={newCatAlias}
+                      onChange={(e) => setNewCatAlias(e.target.value)}
+                      placeholder="Ej: Super y salidas, Casa, Perro..."
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-[#7928CA]/20 focus:border-[#7928CA] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#2E0854] mb-1">
                       Color Representativo
                     </label>
                     <div className="flex items-center space-x-3">
@@ -251,24 +281,102 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                     key={cat}
                     className="p-3.5 bg-purple-50/20 border border-purple-100 rounded-2xl space-y-2"
                   >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center space-x-2">
-                        <span className="w-3.5 h-3.5 rounded-full ring-2 ring-purple-100" style={{ backgroundColor: color }} />
-                        <h5 className="font-extrabold text-xs text-[#2E0854]">{cat}</h5>
-                        <span className="text-[10px] text-[#7928CA] bg-purple-50 px-1.5 py-0.5 rounded-md font-bold">({subList.length} subcat)</span>
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <div className="flex items-center space-x-2 min-w-0">
+                        <span className="w-3.5 h-3.5 rounded-full ring-2 ring-purple-100 shrink-0" style={{ backgroundColor: color }} />
+                        <h5 className="font-extrabold text-xs text-[#2E0854] truncate">
+                          {cat}
+                          {categoryAliases[cat] ? (
+                            <span className="font-semibold text-[#7928CA]">
+                              {' '}({categoryAliases[cat]})
+                            </span>
+                          ) : null}
+                        </h5>
+                        <span className="text-[10px] text-[#7928CA] bg-purple-50 px-1.5 py-0.5 rounded-md font-bold shrink-0">({subList.length} subcat)</span>
                       </div>
 
-                      {canManageCategories && Object.keys(categoryMap).length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => onDeleteCategory(cat)}
-                          className="p-1 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
-                          title="Eliminar categoría"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                      {canManageCategories && (
+                        <div className="flex items-center gap-1 shrink-0">
+                          {onRenameCategory && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (editingCat === cat) {
+                                  setEditingCat(null);
+                                } else {
+                                  setEditingCat(cat);
+                                  setEditCatName(cat);
+                                  setEditCatAlias(categoryAliases[cat] || '');
+                                  setEditCatColor(color);
+                                }
+                              }}
+                              className="p-1 text-slate-400 hover:text-[#6936F5] transition-colors cursor-pointer"
+                              title="Editar nombre, apodo o color"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {Object.keys(categoryMap).length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteCategory(cat)}
+                              className="p-1 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
+                              title="Eliminar categoría"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
+
+                    {editingCat === cat && (
+                      <div className="pt-2 border-t border-purple-100 space-y-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            value={editCatName}
+                            onChange={(e) => setEditCatName(e.target.value)}
+                            placeholder="Nombre de la categoría"
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800"
+                          />
+                          <input
+                            type="text"
+                            value={editCatAlias}
+                            onChange={(e) => setEditCatAlias(e.target.value)}
+                            placeholder="Apodo / referencia (opcional)"
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800"
+                          />
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="color"
+                              value={editCatColor}
+                              onChange={(e) => setEditCatColor(e.target.value)}
+                              className="w-8 h-6 p-0.5 rounded border border-slate-300 cursor-pointer bg-white"
+                            />
+                            <span className="text-[10px] text-slate-500 font-mono">{editCatColor}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditingCat(null)}
+                              className="px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-500 hover:bg-slate-100 cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSaveEdit(cat)}
+                              className="px-2.5 py-1 rounded-lg text-xs font-bold bg-[#6936F5] text-white cursor-pointer"
+                            >
+                              Guardar
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       {subList.map((s) => (

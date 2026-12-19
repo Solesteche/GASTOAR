@@ -24,11 +24,13 @@ import { makeSubFavKey } from '../data/initialData';
 interface CategoriesSectionProps {
   categoryMap: CategoryMap;
   categoryColors: CategoryColors;
+  categoryAliases?: Record<string, string>;
   favoriteCategories?: string[];
   favoriteSubcategories?: string[];
   canManageCategories?: boolean;
   onUpgradePlan?: () => void;
-  onAddCategory?: (name: string, color: string) => void;
+  onAddCategory?: (name: string, color: string, alias?: string) => void;
+  onRenameCategory?: (oldName: string, newName: string, alias?: string, color?: string) => void;
   onAddSubcategory: (catName: string, subcatName: string) => void;
   onDeleteCategory: (catName: string) => void;
   onDeleteSubcategory: (catName: string, subcatName: string) => void;
@@ -58,11 +60,13 @@ const COLOR_PALETTE = [
 export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
   categoryMap = {},
   categoryColors = {},
+  categoryAliases = {},
   favoriteCategories = [],
   favoriteSubcategories = [],
   canManageCategories = true,
   onUpgradePlan,
   onAddCategory,
+  onRenameCategory,
   onAddSubcategory,
   onDeleteCategory,
   onDeleteSubcategory,
@@ -81,9 +85,16 @@ export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
 
   // Form states
   const [newCatName, setNewCatName] = useState('');
+  const [newCatAlias, setNewCatAlias] = useState('');
   const [newCatColor, setNewCatColor] = useState(COLOR_PALETTE[0]);
   const [initialSubcat, setInitialSubcat] = useState('');
   const [newSubcatName, setNewSubcatName] = useState('');
+
+  // Inline edit state for category name, apodo/referencia & color
+  const [editingCat, setEditingCat] = useState<string | null>(null);
+  const [editCatName, setEditCatName] = useState('');
+  const [editCatAlias, setEditCatAlias] = useState('');
+  const [editCatColor, setEditCatColor] = useState(COLOR_PALETTE[0]);
 
   const favCatSet = useMemo(() => new Set(favoriteCategories), [favoriteCategories]);
   const favSubSet = useMemo(() => new Set(favoriteSubcategories), [favoriteSubcategories]);
@@ -119,8 +130,9 @@ export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
       if (!q) return true;
 
       const nameMatch = cat.toLowerCase().includes(q);
+      const aliasMatch = (categoryAliases[cat] || '').toLowerCase().includes(q);
       const subMatch = subs.some(s => s.toLowerCase().includes(q));
-      return nameMatch || subMatch;
+      return nameMatch || aliasMatch || subMatch;
     });
 
     return filtered.sort((a, b) => {
@@ -134,7 +146,7 @@ export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
 
       return categories.indexOf(a) - categories.indexOf(b);
     });
-  }, [categories, categoryMap, searchTerm, showFavoritesOnly, favCatSet, favSubSet]);
+  }, [categories, categoryMap, categoryAliases, searchTerm, showFavoritesOnly, favCatSet, favSubSet]);
 
   const handleOpenAddCategory = () => {
     if (!canManageCategories) {
@@ -142,9 +154,17 @@ export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
       return;
     }
     setNewCatName('');
+    setNewCatAlias('');
     setNewCatColor(COLOR_PALETTE[Math.floor(Math.random() * COLOR_PALETTE.length)]);
     setInitialSubcat('');
     setIsCatModalOpen(true);
+  };
+
+  const handleSaveEditCategory = (originalCat: string) => {
+    if (!onRenameCategory) return;
+    const trimmedName = editCatName.trim() || originalCat;
+    onRenameCategory(originalCat, trimmedName, editCatAlias.trim(), editCatColor);
+    setEditingCat(null);
   };
 
   const handleOpenAddSubcat = (catName?: string) => {
@@ -168,11 +188,10 @@ export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
       return;
     }
     if (onAddCategory) {
-      onAddCategory(newCatName.trim(), newCatColor);
+      onAddCategory(newCatName.trim(), newCatColor, newCatAlias.trim());
       if (initialSubcat.trim()) {
         onAddSubcategory(newCatName.trim(), initialSubcat.trim());
       }
-      onShowToast?.(`Categoría "${newCatName.trim()}" creada con éxito`, 'success');
       setIsCatModalOpen(false);
     }
   };
@@ -325,18 +344,31 @@ export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
             className="w-full pl-9 pr-4 py-2 bg-slate-50 dark:bg-[#120524] border border-slate-200 dark:border-purple-900/50 rounded-xl text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#6936F5]/25"
           />
         </div>
-        <button
-          type="button"
-          onClick={() => setShowFavoritesOnly(prev => !prev)}
-          className={`shrink-0 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-            showFavoritesOnly
-              ? 'bg-amber-400/20 text-amber-800 dark:text-amber-300 border-amber-400/60 shadow-2xs'
-              : 'bg-slate-50 dark:bg-[#120524] text-slate-600 dark:text-purple-200 border-slate-200 dark:border-purple-900/50 hover:border-amber-300'
-          }`}
-        >
-          <Star className={`w-3.5 h-3.5 ${showFavoritesOnly ? 'fill-amber-400 text-amber-500' : 'text-amber-400'}`} />
-          <span>Solo favoritas ({totalFavoritesCount})</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowFavoritesOnly(prev => !prev)}
+            className={`flex-1 sm:flex-none shrink-0 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+              showFavoritesOnly
+                ? 'bg-amber-400/20 text-amber-800 dark:text-amber-300 border-amber-400/60 shadow-2xs'
+                : 'bg-slate-50 dark:bg-[#120524] text-slate-600 dark:text-purple-200 border-slate-200 dark:border-purple-900/50 hover:border-amber-300'
+            }`}
+          >
+            <Star className={`w-3.5 h-3.5 ${showFavoritesOnly ? 'fill-amber-400 text-amber-500' : 'text-amber-400'}`} />
+            <span>Solo favoritas ({totalFavoritesCount})</span>
+          </button>
+          {canManageCategories && (
+            <button
+              type="button"
+              onClick={handleOpenAddCategory}
+              className="w-9 h-9 rounded-xl bg-[#6936F5] hover:bg-[#5b2bd9] text-white flex items-center justify-center shrink-0 shadow-xs transition-colors cursor-pointer"
+              title="Agregar nueva categoría"
+              aria-label="Agregar nueva categoría"
+            >
+              <Plus className="w-4.5 h-4.5 stroke-[2.5]" />
+            </button>
+          )}
+        </div>
       </section>
 
       {/* 3.5 EMPTY FAVORITES HINT */}
@@ -388,7 +420,7 @@ export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
                 }`}
               >
                 {/* Category Header */}
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 min-w-0">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div
                       className="w-3.5 h-3.5 rounded-full shrink-0 shadow-2xs"
@@ -397,6 +429,11 @@ export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
                     <div className="min-w-0">
                       <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white truncate">
                         {cat}
+                        {categoryAliases[cat] ? (
+                          <span className="font-semibold text-[#6936F5] dark:text-purple-300">
+                            {' '}({categoryAliases[cat]})
+                          </span>
+                        ) : null}
                       </h3>
                       <span className="text-[11px] text-slate-400 dark:text-purple-200/60 font-medium">
                         {rawSubs.length} subcategoría{rawSubs.length === 1 ? '' : 's'}
@@ -422,6 +459,25 @@ export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
 
                     {canManageCategories && (
                       <>
+                        {onRenameCategory && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (editingCat === cat) {
+                                setEditingCat(null);
+                              } else {
+                                setEditingCat(cat);
+                                setEditCatName(cat);
+                                setEditCatAlias(categoryAliases[cat] || '');
+                                setEditCatColor(color);
+                              }
+                            }}
+                            className="p-1.5 rounded-xl text-slate-400 hover:text-[#6936F5] hover:bg-purple-50 dark:hover:bg-purple-950/50 transition-colors cursor-pointer"
+                            title={`Editar nombre, apodo y color de ${cat}`}
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleOpenAddSubcat(cat)}
@@ -442,6 +498,69 @@ export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
                     )}
                   </div>
                 </div>
+
+                {/* Inline Edit Panel (Name, Apodo / Referencia & Color) */}
+                {editingCat === cat && (
+                  <div className="pt-3 border-t border-slate-200/80 dark:border-purple-900/40 space-y-2.5 min-w-0">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
+                      <div className="min-w-0">
+                        <label className="block text-[10px] font-bold text-slate-500 dark:text-purple-200/70 mb-0.5">
+                          Nombre de la categoría
+                        </label>
+                        <input
+                          type="text"
+                          value={editCatName}
+                          onChange={(e) => setEditCatName(e.target.value)}
+                          placeholder="Ej: Alimentación"
+                          className="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-[#190731] border border-slate-200 dark:border-purple-900/50 text-xs font-bold text-slate-800 dark:text-white"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <label className="block text-[10px] font-bold text-slate-500 dark:text-purple-200/70 mb-0.5">
+                          Apodo / referencia (opcional)
+                        </label>
+                        <input
+                          type="text"
+                          value={editCatAlias}
+                          onChange={(e) => setEditCatAlias(e.target.value)}
+                          placeholder="Ej: Super y salidas, Casa"
+                          className="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-[#190731] border border-slate-200 dark:border-purple-900/50 text-xs font-medium text-slate-800 dark:text-white"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {COLOR_PALETTE.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setEditCatColor(c)}
+                          className={`w-6 h-6 rounded-full transition-transform cursor-pointer flex items-center justify-center ${
+                            editCatColor === c ? 'scale-110 ring-2 ring-purple-600 ring-offset-1' : 'hover:scale-105'
+                          }`}
+                          style={{ backgroundColor: c }}
+                        >
+                          {editCatColor === c && <Check className="w-3 h-3 text-white stroke-[3]" />}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center justify-end gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditingCat(null)}
+                        className="px-3 py-1 rounded-lg text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-purple-950/50 cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSaveEditCategory(cat)}
+                        className="px-3 py-1 rounded-lg text-xs font-bold bg-[#6936F5] text-white cursor-pointer"
+                      >
+                        Guardar
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Subcategories Chips */}
                 <div className="flex flex-wrap gap-1.5">
@@ -538,6 +657,17 @@ export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
                   value={newCatName}
                   onChange={e => setNewCatName(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-purple-400"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700">Apodo o referencia (opcional)</label>
+                <input
+                  type="text"
+                  placeholder="Ej. Gastos fijos, Super y salidas, Perro..."
+                  value={newCatAlias}
+                  onChange={e => setNewCatAlias(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-purple-400"
                 />
               </div>
 
