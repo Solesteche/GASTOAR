@@ -460,26 +460,22 @@ export default function App() {
             }
           } catch {}
 
-          // Fallback lookup from Express server DB if Firestore profile is missing, incomplete, or had placeholder code
+          // Always check Express server DB for authoritative account plan & subscription
           let serverAcc: UserAccount | null = null;
-          if (
-            !profileFromDb ||
-            isPlaceholderAccountCode(profileFromDb.accountCode, profileFromDb.email) ||
-            (!profileFromDb.lastName && !profileFromDb.phone && !profileFromDb.partnerName)
-          ) {
-            try {
-              if (userEmail) {
-                const srvRes = await fetch(`/api/sync/load?email=${encodeURIComponent(userEmail)}`);
-                if (srvRes.ok) {
-                  const ct = srvRes.headers.get('content-type') || '';
-                  if (ct.includes('application/json')) {
-                    const srvJson = await srvRes.json();
-                    if (srvJson?.account) serverAcc = srvJson.account as UserAccount;
-                  }
+          let serverSub: UserSubscription | null = null;
+          try {
+            if (userEmail) {
+              const srvRes = await fetch(`/api/sync/load?email=${encodeURIComponent(userEmail)}`);
+              if (srvRes.ok) {
+                const ct = srvRes.headers.get('content-type') || '';
+                if (ct.includes('application/json')) {
+                  const srvJson = await srvRes.json();
+                  if (srvJson?.account) serverAcc = srvJson.account as UserAccount;
+                  if (srvJson?.subscription) serverSub = srvJson.subscription as UserSubscription;
                 }
               }
-            } catch {}
-          }
+            }
+          } catch {}
 
           const stored = getStoredAccount();
           const storedMatch: Partial<UserAccount> | null =
@@ -544,6 +540,8 @@ export default function App() {
                 'individual',
               selectedPlanId:
                 pendingDraft?.selectedPlanId ||
+                serverSub?.planId ||
+                (((serverAcc?.updatedAt || 0) >= (profileFromDb?.updatedAt || 0) && serverAcc?.selectedPlanId) ? serverAcc.selectedPlanId : undefined) ||
                 profileFromDb?.selectedPlanId ||
                 serverAcc?.selectedPlanId ||
                 storedMatch?.selectedPlanId ||
@@ -554,6 +552,16 @@ export default function App() {
               createdAt: mergedBase.createdAt || Date.now(),
               updatedAt: Date.now(),
             };
+            if (serverSub?.planId && serverSub.planId !== profileFromDb?.selectedPlanId) {
+              needsRepair = true;
+            }
+            if (serverSub) {
+              setSubscriptions(prev => {
+                const lower = userEmail;
+                const filtered = prev.filter(s => (s?.userEmail || '').trim().toLowerCase() !== lower && s?.id !== serverSub!.id);
+                return [serverSub!, ...filtered];
+              });
+            }
             if (needsRepair) {
               syncUserProfileToFirestore(user.uid, hydrated).catch(() => {});
               fetch('/api/auth/update-account', {
@@ -1754,11 +1762,29 @@ export default function App() {
           return mergeGoalsForRoom(withRoom, remoteAppGoals).merged;
         });
 
-        setSubscriptions(
-          Array.isArray(data.subscriptions)
-            ? data.subscriptions as UserSubscription[]
-            : [],
-        );
+        if (Array.isArray(data.subscriptions) && data.subscriptions.length > 0) {
+          const remoteSubs = data.subscriptions as UserSubscription[];
+          setSubscriptions(prev => {
+            if (prev.length === 0) return remoteSubs;
+            const byKey = new Map<string, UserSubscription>();
+            remoteSubs.forEach(s => {
+              if (!s) return;
+              const k = (s.userEmail || s.id || '').trim().toLowerCase();
+              if (k) byKey.set(k, s);
+            });
+            prev.forEach(s => {
+              if (!s) return;
+              const k = (s.userEmail || s.id || '').trim().toLowerCase();
+              if (!k) return;
+              const remote = byKey.get(k);
+              // Keep existing authoritative pro_ai / newer subscription if remote is older or lacks it
+              if (!remote || (s.planId === 'pro_ai' && remote.planId !== 'pro_ai')) {
+                byKey.set(k, s);
+              }
+            });
+            return Array.from(byKey.values());
+          });
+        }
 
         if ('vencimientos' in data || latestCoupleRoomRef.current?.sharedVencimientos) {
           const remoteVencs = Array.isArray(data.vencimientos)
@@ -1853,6 +1879,68 @@ export default function App() {
     activeUserId,
     isDemoMode,
   ]);
+
+  // Keep user's authoritative plan/subscription synced from server on session load & tab focus
+  useEffect(() => {
+    if (!isAuthenticated || isDemoMode || isAdmin) return;
+    const email = (currentUserAccount?.email || auth.currentUser?.email || '').trim().toLowerCase();
+    if (!email) return;
+
+    let cancelled = false;
+    const refreshPlanFromServer = async () => {
+      try {
+        const res = await fetch(`/api/sync/load?email=${encodeURIComponent(email)}`);
+        if (!res.ok || cancelled) return;
+        const ct = res.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) return;
+        const json = await res.json();
+        const srvSub: UserSubscription | null = json?.subscription || null;
+        const srvPlanId: SubscriptionPlanId | undefined = srvSub?.planId || json?.account?.selectedPlanId;
+        if (cancelled) return;
+
+        if (srvSub) {
+          setSubscriptions(prev => {
+            const idx = prev.findIndex(s => (s?.userEmail || '').trim().toLowerCase() === email || s?.id === srvSub.id);
+            if (idx >= 0) {
+              const curr = prev[idx];
+              if (
+                curr.planId === srvSub.planId &&
+                curr.status === srvSub.status &&
+                curr.nextRenewalDate === srvSub.nextRenewalDate
+              ) {
+                return prev;
+              }
+              const next = [...prev];
+              next[idx] = { ...curr, ...srvSub };
+              return next;
+            }
+            return [srvSub, ...prev];
+          });
+        }
+
+        if (srvPlanId && currentUserAccount && currentUserAccount.selectedPlanId !== srvPlanId) {
+          const syncedAcc: UserAccount = { ...currentUserAccount, selectedPlanId: srvPlanId };
+          setCurrentUserAccount(syncedAcc);
+          localStorage.setItem('control_gastos_account_v1', JSON.stringify(syncedAcc));
+          if (auth.currentUser?.uid) {
+            syncUserProfileToFirestore(auth.currentUser.uid, syncedAcc).catch(() => {});
+          }
+        }
+      } catch {}
+    };
+
+    refreshPlanFromServer();
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') refreshPlanFromServer();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [isAuthenticated, isDemoMode, isAdmin, currentUserAccount?.email]);
 
   // Real-time Shared Couple Room Sync (Firestore /parejas/{accountCode} + /api/couple/sync mirror)
   const sharedSyncRef = useRef<{
@@ -3643,11 +3731,9 @@ export default function App() {
             ? state.goals as Goal[]
             : [],
         );
-        setSubscriptions(
-          Array.isArray(state.subscriptions)
-            ? state.subscriptions as UserSubscription[]
-            : [],
-        );
+        if (Array.isArray(state.subscriptions) && state.subscriptions.length > 0) {
+          setSubscriptions(state.subscriptions as UserSubscription[]);
+        }
         setVencimientos(
           Array.isArray(state.vencimientos)
             ? state.vencimientos as Vencimiento[]
@@ -3743,7 +3829,11 @@ export default function App() {
           if (data.profile) setProfile(data.profile);
           if (Array.isArray(data.settlementHistory)) setSettlementHistory(data.settlementHistory);
           if (Array.isArray(data.goals)) setGoals(data.goals);
-          if (Array.isArray(data.subscriptions) && data.subscriptions.length > 0) setSubscriptions(data.subscriptions);
+          if (Array.isArray(data.subscriptions) && data.subscriptions.length > 0) {
+            setSubscriptions(data.subscriptions);
+          } else if (json.subscription) {
+            setSubscriptions([json.subscription]);
+          }
           const demoVencimientoIds = new Set(['v1', 'v2', 'v3', 'v4', 'v5']);
           const cleanVencs = Array.isArray(data.vencimientos)
             ? (data.vencimientos as Vencimiento[]).filter((v: any) => v && !demoVencimientoIds.has(v.id))
@@ -4271,7 +4361,9 @@ export default function App() {
         }
         setSettlementHistory(Array.isArray(state.settlementHistory) ? state.settlementHistory as SettlementRecord[] : []);
         setGoals(Array.isArray(state.goals) ? state.goals as Goal[] : []);
-        setSubscriptions(Array.isArray(state.subscriptions) ? state.subscriptions as UserSubscription[] : []);
+        if (Array.isArray(state.subscriptions) && state.subscriptions.length > 0) {
+          setSubscriptions(state.subscriptions as UserSubscription[]);
+        }
         setVencimientos(Array.isArray(state.vencimientos) ? state.vencimientos as Vencimiento[] : []);
 
         const remoteProf = state.profile as CoupleProfile | undefined;
@@ -4521,7 +4613,15 @@ export default function App() {
   };
 
   // Active User Subscription & Permissions
-  const activeUserSub = subscriptions.find(s => s.userEmail.toLowerCase() === (currentUserAccount?.email || 'ejemplo@ejemplo.com').toLowerCase());
+  const normalizedCurrentEmail = (currentUserAccount?.email || auth.currentUser?.email || '').trim().toLowerCase();
+  const activeUserSub = subscriptions.find(s => {
+    if (!s) return false;
+    const subEmail = (s.userEmail || '').trim().toLowerCase();
+    if (normalizedCurrentEmail && subEmail && subEmail === normalizedCurrentEmail) return true;
+    if (currentUserAccount?.id && s.userId && s.userId === currentUserAccount.id) return true;
+    if (profile.accountCode && s.accountCode && s.accountCode.toUpperCase() === profile.accountCode.toUpperCase()) return true;
+    return false;
+  });
   const currentPlanId: SubscriptionPlanId = activeUserSub?.planId || currentUserAccount?.selectedPlanId || (currentUserAccount?.accountType === 'individual' ? 'individual' : 'pareja');
   const canManageCategories = isAdmin || (currentPlanId !== 'individual' && currentPlanId !== 'free');
 
@@ -4887,6 +4987,7 @@ export default function App() {
                 budgets={budgets}
                 categoryMap={categoryMap}
                 categoryColors={categoryColors}
+                categoryAliases={categoryAliases}
                 transactions={activeTransactions}
                 currency={profile.currency}
                 isPro={currentPlanId === 'pro_ai' || isAdmin || isDemoMode}
@@ -5152,14 +5253,7 @@ export default function App() {
               <MobileSubscriptionScreen
                 onBack={() => setActiveTab('dashboard')}
                 onSelectPlanPayment={(plan, cycle) => {
-                  if (activeUserSub) {
-                    handleUpdateSubscription(activeUserSub.id, {
-                      planId: plan.id as any,
-                      billingCycle: cycle,
-                      status: 'active'
-                    });
-                  }
-                  showToast(`¡Plan ${plan.name} activado con éxito!`, 'success');
+                  handleSelectPlanPayment(plan, cycle);
                   setActiveTab('dashboard');
                 }}
                 onShowToast={showToast}

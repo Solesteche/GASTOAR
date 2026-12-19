@@ -27,6 +27,7 @@ interface BudgetCategoryEditModalProps {
   currentSpent: number;
   currency: string;
   categoryColor?: string;
+  categoryAlias?: string;
   subcategories?: string[];
   subcategoriesBudgets?: Record<string, number>;
   subcategoriesSpent?: Record<string, number>;
@@ -36,7 +37,7 @@ interface BudgetCategoryEditModalProps {
     newSubcategoryBudgets: Record<string, number>
   ) => void;
   onAddSubcategory?: (categoryName: string, subcatName: string) => void;
-  onRenameCategory?: (oldName: string, newName: string) => void;
+  onRenameCategory?: (oldName: string, newName: string, alias?: string, color?: string) => void;
   onRenameSubcategory?: (categoryName: string, oldSubName: string, newSubName: string) => void;
   onDeleteSubcategory?: (categoryName: string, subcatName: string) => void;
 }
@@ -49,6 +50,7 @@ export const BudgetCategoryEditModal: React.FC<BudgetCategoryEditModalProps> = (
   currentSpent,
   currency,
   categoryColor = '#7928CA',
+  categoryAlias = '',
   subcategories = [],
   subcategoriesBudgets = {},
   subcategoriesSpent = {},
@@ -69,8 +71,12 @@ export const BudgetCategoryEditModal: React.FC<BudgetCategoryEditModalProps> = (
   const [showAddSubcat, setShowAddSubcat] = useState<boolean>(false);
   // Category & Subcategory rename states
   const [activeCategoryName, setActiveCategoryName] = useState<string>(categoryName);
+  const [activeCategoryAlias, setActiveCategoryAlias] = useState<string>(categoryAlias);
+  const [activeCategoryColor, setActiveCategoryColor] = useState<string>(categoryColor);
   const [isRenamingCategory, setIsRenamingCategory] = useState<boolean>(false);
   const [categoryNameDraft, setCategoryNameDraft] = useState<string>(categoryName);
+  const [categoryAliasDraft, setCategoryAliasDraft] = useState<string>(categoryAlias);
+  const [categoryColorDraft, setCategoryColorDraft] = useState<string>(categoryColor);
   const [renamingSubcat, setRenamingSubcat] = useState<string | null>(null);
   const [subcatNameDraft, setSubcatNameDraft] = useState<string>('');
   const prevOpenKeyRef = React.useRef<string>('');
@@ -91,7 +97,11 @@ export const BudgetCategoryEditModal: React.FC<BudgetCategoryEditModalProps> = (
       setLocalSubBudgets(initialSubs);
       setDirectBudgetInput(currentBudget > 0 ? String(currentBudget) : '');
       setActiveCategoryName(categoryName);
+      setActiveCategoryAlias(categoryAlias);
+      setActiveCategoryColor(categoryColor);
       setCategoryNameDraft(categoryName);
+      setCategoryAliasDraft(categoryAlias);
+      setCategoryColorDraft(categoryColor);
       setIsRenamingCategory(false);
       setRenamingSubcat(null);
       setShowAddSubcat(false);
@@ -108,7 +118,7 @@ export const BudgetCategoryEditModal: React.FC<BudgetCategoryEditModalProps> = (
         setActiveMode('direct');
       }
     }
-  }, [isOpen, categoryName, subcategories, subcategoriesBudgets, currentBudget]);
+  }, [isOpen, categoryName, categoryAlias, categoryColor, subcategories, subcategoriesBudgets, currentBudget]);
 
   // Keep localSubBudgets keys synced if subcategories list changes while modal stays open
   useEffect(() => {
@@ -200,14 +210,13 @@ export const BudgetCategoryEditModal: React.FC<BudgetCategoryEditModalProps> = (
   };
 
   const handleConfirmRenameCategory = () => {
-    const trimmed = categoryNameDraft.trim();
-    if (!trimmed || trimmed === activeCategoryName) {
-      setIsRenamingCategory(false);
-      return;
-    }
+    const trimmed = categoryNameDraft.trim() || activeCategoryName;
+    const trimmedAlias = categoryAliasDraft.trim();
     if (onRenameCategory) {
-      onRenameCategory(activeCategoryName, trimmed);
+      onRenameCategory(activeCategoryName, trimmed, trimmedAlias, categoryColorDraft);
       setActiveCategoryName(trimmed);
+      setActiveCategoryAlias(trimmedAlias);
+      setActiveCategoryColor(categoryColorDraft);
       prevOpenKeyRef.current = trimmed;
     }
     setIsRenamingCategory(false);
@@ -256,7 +265,7 @@ export const BudgetCategoryEditModal: React.FC<BudgetCategoryEditModalProps> = (
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <div 
               className="w-10 h-10 rounded-2xl flex items-center justify-center text-white shadow-xs shrink-0"
-              style={{ backgroundColor: categoryColor }}
+              style={{ backgroundColor: activeCategoryColor }}
             >
               <Target className="w-5 h-5" />
             </div>
@@ -265,42 +274,82 @@ export const BudgetCategoryEditModal: React.FC<BudgetCategoryEditModalProps> = (
                 Editar Categoría y Subcategorías
               </h3>
               {isRenamingCategory ? (
-                <div className="flex items-center gap-1.5 mt-1">
-                  <input
-                    type="text"
-                    value={categoryNameDraft}
-                    onChange={(e) => setCategoryNameDraft(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && handleConfirmRenameCategory()}
-                    className="px-2 py-0.5 text-xs font-bold bg-slate-50 dark:bg-[#190731] border border-purple-300 dark:border-purple-700 rounded-lg outline-none focus:ring-2 focus:ring-purple-500 text-slate-900 dark:text-white"
-                    autoFocus
-                  />
-                  <button
-                    type="button"
-                    onClick={handleConfirmRenameCategory}
-                    className="px-2 py-0.5 bg-[#7928CA] text-white rounded-lg text-[11px] font-bold cursor-pointer"
-                  >
-                    OK
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setIsRenamingCategory(false); setCategoryNameDraft(activeCategoryName); }}
-                    className="px-1.5 py-0.5 text-slate-400 hover:text-slate-600 text-[11px] cursor-pointer"
-                  >
-                    Cancelar
-                  </button>
+                <div className="mt-2 space-y-2 p-2.5 rounded-xl bg-slate-50 dark:bg-[#190731] border border-purple-200 dark:border-purple-800/60">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    <input
+                      type="text"
+                      value={categoryNameDraft}
+                      onChange={(e) => setCategoryNameDraft(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && handleConfirmRenameCategory()}
+                      placeholder="Nombre de la categoría"
+                      className="w-full px-2 py-1 text-xs font-bold bg-white dark:bg-[#140728] border border-slate-200 dark:border-purple-800 rounded-lg outline-none focus:ring-2 focus:ring-purple-500 text-slate-900 dark:text-white"
+                      autoFocus
+                    />
+                    <input
+                      type="text"
+                      value={categoryAliasDraft}
+                      onChange={(e) => setCategoryAliasDraft(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && handleConfirmRenameCategory()}
+                      placeholder="Apodo / referencia (opcional)"
+                      className="w-full px-2 py-1 text-xs font-medium bg-white dark:bg-[#140728] border border-slate-200 dark:border-purple-800 rounded-lg outline-none focus:ring-2 focus:ring-purple-500 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-purple-200/70 cursor-pointer">
+                      <input
+                        type="color"
+                        value={categoryColorDraft}
+                        onChange={(e) => setCategoryColorDraft(e.target.value)}
+                        className="w-6 h-5 p-0 border border-slate-300 rounded cursor-pointer bg-white"
+                      />
+                      <span>Color</span>
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsRenamingCategory(false);
+                          setCategoryNameDraft(activeCategoryName);
+                          setCategoryAliasDraft(activeCategoryAlias);
+                          setCategoryColorDraft(activeCategoryColor);
+                        }}
+                        className="px-2 py-0.5 text-slate-500 hover:text-slate-700 text-[11px] font-semibold cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleConfirmRenameCategory}
+                        className="px-2.5 py-0.5 bg-[#6936F5] text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                      >
+                        Guardar
+                      </button>
+                    </div>
+                  </div>
                 </div>
               ) : (
-                <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 font-medium">
+                <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 font-medium flex-wrap">
                   <span>Categoría:</span>
-                  <strong className="text-slate-800 dark:text-slate-200 truncate">{activeCategoryName}</strong>
+                  <strong className="text-slate-800 dark:text-slate-200 truncate">
+                    {activeCategoryName}
+                    {activeCategoryAlias ? (
+                      <span className="font-semibold text-[#6936F5] dark:text-purple-300"> ({activeCategoryAlias})</span>
+                    ) : null}
+                  </strong>
                   {onRenameCategory && (
                     <button
                       type="button"
-                      onClick={() => { setCategoryNameDraft(activeCategoryName); setIsRenamingCategory(true); }}
-                      className="p-0.5 text-slate-400 hover:text-[#7928CA] dark:hover:text-purple-300 rounded transition-colors cursor-pointer"
-                      title="Renombrar categoría"
+                      onClick={() => {
+                        setCategoryNameDraft(activeCategoryName);
+                        setCategoryAliasDraft(activeCategoryAlias);
+                        setCategoryColorDraft(activeCategoryColor);
+                        setIsRenamingCategory(true);
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-purple-50 dark:bg-purple-950/60 text-[#6936F5] dark:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-900/60 text-[11px] font-bold transition-colors cursor-pointer"
+                      title="Editar nombre, apodo y color de la categoría"
                     >
                       <Edit3 className="w-3 h-3" />
+                      <span>Editar</span>
                     </button>
                   )}
                 </div>

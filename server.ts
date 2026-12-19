@@ -748,10 +748,15 @@ app.post("/api/auth/login", (req, res) => {
 
     // Retrieve full cloud data for this user / account
     const userData = db.accountsData[matchedUser.email] || db.accountsData[matchedUser.accountCode] || null;
+    const activeSub = db.subscriptions?.[matchedUser.email] || userData?.subscriptions?.[0] || null;
+    const effectiveAccount = activeSub?.planId
+      ? { ...matchedUser, selectedPlanId: activeSub.planId }
+      : matchedUser;
 
     return res.json({
       success: true,
-      account: matchedUser,
+      account: effectiveAccount,
+      subscription: activeSub,
       data: userData,
     });
   } catch (error: any) {
@@ -875,9 +880,19 @@ app.get("/api/sync/load", (req, res) => {
       }
     }
 
+    const resolvedEmail = account?.email || email;
+    const activeSub =
+      (resolvedEmail ? db.subscriptions?.[resolvedEmail] : undefined) ||
+      (Array.isArray(data?.subscriptions) && data.subscriptions.length > 0 ? data.subscriptions[0] : undefined) ||
+      null;
+    const effectiveAccount = account && activeSub?.planId
+      ? { ...account, selectedPlanId: activeSub.planId }
+      : (account || null);
+
     return res.json({
       success: true,
-      account: account || null,
+      account: effectiveAccount,
+      subscription: activeSub,
       data: data || null,
     });
   } catch (error: any) {
@@ -923,9 +938,17 @@ app.post("/api/auth/update-account", (req, res) => {
     if (updatedUser.accountCode && !db.accountCodeToEmail[updatedUser.accountCode]) {
       db.accountCodeToEmail[updatedUser.accountCode] = cleanEmail;
     }
+    if (updates?.selectedPlanId && db.subscriptions?.[cleanEmail]) {
+      const nextPlanId = updates.selectedPlanId;
+      db.subscriptions[cleanEmail] = {
+        ...db.subscriptions[cleanEmail],
+        planId: nextPlanId,
+        planName: nextPlanId === "pro_ai" ? "Plan Pro & Asistente IA" : (nextPlanId === "individual" ? "Plan Personal" : "Plan Dúo"),
+      };
+    }
     saveDb(db);
 
-    return res.json({ success: true, account: updatedUser });
+    return res.json({ success: true, account: updatedUser, subscription: db.subscriptions?.[cleanEmail] || null });
   } catch (error: any) {
     console.error("Error in /api/auth/update-account:", error);
     return res.status(500).json({ success: false, error: "Error al actualizar la cuenta." });
@@ -1640,7 +1663,7 @@ app.post("/api/admin/accounts/update", (req, res) => {
     if (!db.subscriptions) db.subscriptions = {};
     db.subscriptions[cleanEmail] = sub;
 
-    // Also update accountsData
+    // Also update accountsData (create stub if missing so login/sync always sees latest subscription)
     const accData = db.accountsData[cleanEmail] || (user.accountCode ? db.accountsData[user.accountCode] : undefined);
     if (accData) {
       accData.subscriptions = [sub];
@@ -1649,6 +1672,14 @@ app.post("/api/admin/accounts/update", (req, res) => {
         if (user.partnerName) accData.profile.user2Name = user.partnerName;
       }
       accData.updatedAt = Date.now();
+    } else {
+      db.accountsData[cleanEmail] = {
+        transactions: [],
+        settlementHistory: [],
+        goals: [],
+        subscriptions: [sub],
+        updatedAt: Date.now(),
+      };
     }
 
     saveDb(db);

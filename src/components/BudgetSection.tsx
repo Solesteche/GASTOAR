@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { Budgets, CategoryColors, CategoryMap, Transaction } from '../types';
 import { formatCurrency } from '../utils/formatters';
-import { isLegacyCategoryAlias, makeSubFavKey, resolveCanonicalCategory, sanitizeBudgetCategories } from '../data/initialData';
+import { isLegacyCategoryAlias, makeSubFavKey, resolveCanonicalCategory, sanitizeBudgetCategories, sortCategoryNames } from '../data/initialData';
 import { BudgetComparisonView } from './BudgetComparisonView';
 import { InflationModeSection } from './InflationModeSection';
 import { BudgetInsightsSection } from './budget/BudgetInsightsSection';
@@ -26,6 +26,7 @@ interface BudgetSectionProps {
   budgets: Budgets;
   categoryMap: CategoryMap;
   categoryColors: CategoryColors;
+  categoryAliases?: Record<string, string>;
   transactions: Transaction[];
   currency: string;
   isPro?: boolean;
@@ -35,7 +36,7 @@ interface BudgetSectionProps {
   onSelectCategory?: (category: string) => void;
   onUpgradeToPro?: () => void;
   onAddSubcategory?: (categoryName: string, subcatName: string) => void;
-  onRenameCategory?: (oldName: string, newName: string) => void;
+  onRenameCategory?: (oldName: string, newName: string, alias?: string, color?: string) => void;
   onRenameSubcategory?: (categoryName: string, oldSubName: string, newSubName: string) => void;
   onDeleteSubcategory?: (categoryName: string, subcatName: string) => void;
   onOpenCategoryManager?: () => void;
@@ -54,6 +55,7 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
   budgets = DEFAULT_BUDGETS,
   categoryMap = {},
   categoryColors = {},
+  categoryAliases = {},
   transactions = [],
   currency = 'ARS',
   isPro = false,
@@ -145,26 +147,26 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
 
   const catalogOrderMap = useMemo(() => {
     const map: Record<string, number> = {};
-    Object.keys(categoryMap || {}).forEach((cat, idx) => {
+    sortCategoryNames(Object.keys(categoryMap || {})).forEach((cat, idx) => {
       map[cat] = idx;
     });
     return map;
   }, [categoryMap]);
 
   const categories = useMemo(() => {
-    const mapKeys = Object.keys(categoryMap || {}).filter(
+    const mapKeys = sortCategoryNames(Object.keys(categoryMap || {})).filter(
       c => c !== 'Ingresos' && !isLegacyCategoryAlias(c, categoryMap, Object.keys(cleanBudgetCategories))
     );
-    const extras = Array.from(
-      new Set([...Object.keys(cleanBudgetCategories), ...Object.keys(spending)])
-    )
-      .filter(
+    const extras = sortCategoryNames(
+      Array.from(
+        new Set([...Object.keys(cleanBudgetCategories), ...Object.keys(spending)])
+      ).filter(
         c =>
           !(c in catalogOrderMap) &&
           c !== 'Ingresos' &&
           !isLegacyCategoryAlias(c, categoryMap, Object.keys(cleanBudgetCategories))
       )
-      .sort((a, b) => a.localeCompare(b));
+    );
     return [...mapKeys, ...extras];
   }, [categoryMap, catalogOrderMap, cleanBudgetCategories, spending]);
 
@@ -192,13 +194,14 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
       status,
       remaining: limit - spent,
       color: categoryColors[category] || '#7928CA',
+      alias: categoryAliases[category] || '',
       subs,
       subsCount: subs.length,
       configuredSubCount,
       isFav,
       hasFavSub,
     };
-  }), [categories, catalogOrderMap, cleanBudgetCategories, budgets.subcategories, spending, threshold, categoryColors, categoryMap, favCatSet, favSubSet]);
+  }), [categories, catalogOrderMap, cleanBudgetCategories, budgets.subcategories, spending, threshold, categoryColors, categoryAliases, categoryMap, favCatSet, favSubSet]);
 
   const summary = useMemo(() => {
     const totalBudget = rows.reduce((s, r) => s + r.limit, 0);
@@ -236,8 +239,9 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
       if (search.trim()) {
         const query = search.toLowerCase();
         const catMatch = r.category.toLowerCase().includes(query);
+        const aliasMatch = (r.alias || '').toLowerCase().includes(query);
         const subMatch = r.subs.some(s => s.toLowerCase().includes(query));
-        if (!catMatch && !subMatch) return false;
+        if (!catMatch && !aliasMatch && !subMatch) return false;
       }
       if (categoryFilter === 'favorites') return r.isFav || r.hasFavSub;
       if (categoryFilter === 'with_limit') return r.limit > 0;
@@ -248,13 +252,7 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
 
     return list.sort((a, b) => {
       if (sortBy === 'default') {
-        // Categories with entered budget FIRST (favorites first within each tier), preserving stable catalog order
-        const aHas = a.limit > 0 ? 0 : 1;
-        const bHas = b.limit > 0 ? 0 : 1;
-        if (aHas !== bHas) return aHas - bHas;
-        const aFav = a.isFav ? 0 : 1;
-        const bFav = b.isFav ? 0 : 1;
-        if (aFav !== bFav) return aFav - bFav;
+        // Keep categories in fixed deterministic catalog order so rows never jump around
         return a.orderIndex - b.orderIndex;
       }
       if (sortBy === 'risk') {
@@ -1085,6 +1083,9 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
                             <div className="min-w-0 flex-1">
                               <h4 className="text-xs sm:text-sm font-black text-slate-800 dark:text-slate-100 truncate">
                                 {r.category}
+                                {r.alias ? (
+                                  <span className="font-semibold text-[#6936F5] dark:text-purple-300"> ({r.alias})</span>
+                                ) : null}
                               </h4>
                               {r.subsCount > 0 ? (
                                 <button
@@ -1656,13 +1657,14 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
         currentSpent={editingCategory ? (spending[editingCategory] || 0) : 0}
         currency={currency}
         categoryColor={editingCategory ? (categoryColors[editingCategory] || '#7928CA') : '#7928CA'}
+        categoryAlias={editingCategory ? (categoryAliases[editingCategory] || '') : ''}
         subcategories={editingCategory ? (categoryMap[editingCategory] || []) : []}
         subcategoriesBudgets={budgets.subcategories || {}}
         subcategoriesSpent={editingCategory ? (subSpendingByCategory[editingCategory] || {}) : {}}
         onSave={handleSaveCategoryAndSubcategories}
         onAddSubcategory={onAddSubcategory}
-        onRenameCategory={onRenameCategory ? (oldName, newName) => {
-          onRenameCategory(oldName, newName);
+        onRenameCategory={onRenameCategory ? (oldName, newName, alias, color) => {
+          onRenameCategory(oldName, newName, alias, color);
           setEditingCategory(newName);
         } : undefined}
         onRenameSubcategory={onRenameSubcategory}
@@ -1731,7 +1733,12 @@ const CategoryCard: React.FC<{ row: any; currency: string; threshold: number; on
                 </button>
               )}
               <span className="w-3 h-3 rounded-full shrink-0 shadow-2xs" style={{ backgroundColor: row.color }} />
-              <h4 className="text-sm font-black truncate text-slate-800 dark:text-slate-100">{row.category}</h4>
+              <h4 className="text-sm font-black truncate text-slate-800 dark:text-slate-100">
+                {row.category}
+                {row.alias ? (
+                  <span className="font-semibold text-[#6936F5] dark:text-purple-300"> ({row.alias})</span>
+                ) : null}
+              </h4>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
               {row.limit > 0 ? (

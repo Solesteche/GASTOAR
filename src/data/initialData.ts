@@ -9,7 +9,7 @@ export const DEFAULT_COUPLE_PROFILE: CoupleProfile = {
   defaultSplit: '50_50',
 };
 
-export const CATEGORY_CATALOG_VERSION = 2;
+export const CATEGORY_CATALOG_VERSION = 3;
 
 export const makeSubFavKey = (category: string, subcategory: string): string =>
   `${category}::${subcategory}`;
@@ -26,7 +26,8 @@ export const parseSubFavKey = (key: string): { category: string; subcategory: st
 export const DEFAULT_CATEGORY_MAP: CategoryMap = {
   "Alimentación": [
     "Supermercado",
-    "Verdulería y Carnicería",
+    "Verdulería",
+    "Carnicería",
     "Delivery",
     "Salidas y Café",
     "Kiosco y Panadería"
@@ -73,6 +74,25 @@ export const DEFAULT_CATEGORY_MAP: CategoryMap = {
     "Varios"
   ]
 };
+
+export const DEFAULT_CATEGORY_ORDER: string[] = Object.keys(DEFAULT_CATEGORY_MAP);
+
+/**
+ * Returns category names in a deterministic, fixed order:
+ * canonical base categories in DEFAULT_CATEGORY_MAP order first,
+ * followed by custom categories sorted alphabetically (Spanish).
+ * Prevents categories from jumping when Firestore returns map keys in arbitrary order.
+ */
+export function sortCategoryNames(names: string[]): string[] {
+  const orderMap = new Map<string, number>();
+  DEFAULT_CATEGORY_ORDER.forEach((name, idx) => orderMap.set(name, idx));
+  return Array.from(new Set(names)).sort((a, b) => {
+    const ai = orderMap.has(a) ? orderMap.get(a)! : 1000;
+    const bi = orderMap.has(b) ? orderMap.get(b)! : 1000;
+    if (ai !== bi) return ai - bi;
+    return a.localeCompare(b, 'es', { sensitivity: 'base' });
+  });
+}
 
 export const LEGACY_CATEGORY_TO_NEW: Record<string, string> = {
   "Alimentación & Bebidas": "Alimentación",
@@ -320,9 +340,16 @@ export function computeEffectiveCategoryBudgets(
   return result;
 }
 
+const isCombinedVerduleriaCarniceria = (subName: string): boolean => {
+  const norm = normalizeCategoryKey(subName);
+  return norm === 'verduleria y carniceria' || norm === 'carniceria y verduleria';
+};
+
 /**
- * Migrates a legacy 13-category map to the simplified 8-category base catalog
- * while preserving any user-created custom categories and deduplicating budgets.
+ * Migrates a legacy 13-category map to the simplified 8-category base catalog,
+ * splits combined "Verdulería y Carnicería" into separate subcategories,
+ * preserves any user-created custom categories, deduplicates budgets,
+ * and normalizes key order deterministically.
  */
 export function migrateLegacyCategoryData(
   currentMap: CategoryMap,
@@ -331,41 +358,91 @@ export function migrateLegacyCategoryData(
   const keys = Object.keys(currentMap || {});
   const hasLegacyMap = keys.some((k) => isLegacyCategoryAlias(k));
 
-  let nextMap: CategoryMap = currentMap;
+  let didSplitSub = false;
+  const workingMap: CategoryMap = {};
+
   if (hasLegacyMap) {
-    nextMap = {};
     (Object.entries(DEFAULT_CATEGORY_MAP) as [string, string[]][]).forEach(([cat, subs]) => {
       const existingSubs = Array.isArray(currentMap[cat]) ? currentMap[cat] : [];
-      nextMap[cat] = existingSubs.length > 0 ? Array.from(new Set([...subs, ...existingSubs])) : [...subs];
+      workingMap[cat] = existingSubs.length > 0 ? Array.from(new Set([...subs, ...existingSubs])) : [...subs];
     });
 
     // Preserve custom user categories that are not part of the legacy defaults
     keys.forEach((k) => {
-      if (!(k in LEGACY_CATEGORY_TO_NEW) && !isLegacyCategoryAlias(k) && !(k in nextMap)) {
-        nextMap[k] = Array.isArray(currentMap[k]) && currentMap[k].length > 0 ? [...currentMap[k]] : ['General'];
+      if (!(k in LEGACY_CATEGORY_TO_NEW) && !isLegacyCategoryAlias(k) && !(k in workingMap)) {
+        workingMap[k] = Array.isArray(currentMap[k]) && currentMap[k].length > 0 ? [...currentMap[k]] : ['General'];
       }
+    });
+  } else {
+    keys.forEach((k) => {
+      workingMap[k] = Array.isArray(currentMap[k]) ? [...currentMap[k]] : ['General'];
     });
   }
 
+  // Split "Verdulería y Carnicería" into two separate subcategories inside any category containing it
+  Object.keys(workingMap).forEach((cat) => {
+    const subs = workingMap[cat];
+    if (!Array.isArray(subs)) return;
+    if (!subs.some(isCombinedVerduleriaCarniceria)) return;
+
+    didSplitSub = true;
+    const expanded: string[] = [];
+    subs.forEach((sub) => {
+      if (isCombinedVerduleriaCarniceria(sub)) {
+        if (!expanded.some((s) => normalizeCategoryKey(s) === 'verduleria')) {
+          expanded.push('Verdulería');
+        }
+        if (!expanded.some((s) => normalizeCategoryKey(s) === 'carniceria')) {
+          expanded.push('Carnicería');
+        }
+      } else {
+        expanded.push(sub);
+      }
+    });
+    workingMap[cat] = Array.from(new Set(expanded));
+  });
+
+  // Always return map keys in deterministic order so lists don't jump after sync
+  const nextMap: CategoryMap = {};
+  sortCategoryNames(Object.keys(workingMap)).forEach((k) => {
+    nextMap[k] = workingMap[k];
+  });
+
   let nextBudgets = currentBudgets;
   let didCleanBudgets = false;
+  let didSplitSubBudget = false;
   if (currentBudgets) {
+    const nextSubs: Record<string, number> = { ...(currentBudgets.subcategories || {}) };
+    Object.keys(nextSubs).forEach((subKey) => {
+      if (isCombinedVerduleriaCarniceria(subKey)) {
+        const val = Number(nextSubs[subKey]) || 0;
+        if (val > 0) {
+          const half = Math.round(val / 2);
+          if (!(Number(nextSubs['Verdulería']) > 0)) nextSubs['Verdulería'] = half;
+          if (!(Number(nextSubs['Carnicería']) > 0)) nextSubs['Carnicería'] = val - half;
+        }
+        delete nextSubs[subKey];
+        didSplitSubBudget = true;
+      }
+    });
+
     const sanitized = sanitizeBudgetCategories(
       currentBudgets.categories,
-      currentBudgets.subcategories,
+      nextSubs,
       nextMap
     );
     didCleanBudgets = sanitized.didClean;
-    if (didCleanBudgets || hasLegacyMap) {
+    if (didCleanBudgets || hasLegacyMap || didSplitSubBudget) {
       nextBudgets = {
         ...currentBudgets,
         categories: sanitized.categories,
+        subcategories: nextSubs,
         updatedAt: Date.now(),
       };
     }
   }
 
-  const didMigrate = hasLegacyMap || didCleanBudgets;
+  const didMigrate = hasLegacyMap || didSplitSub || didCleanBudgets || didSplitSubBudget;
   return { categoryMap: nextMap, budgets: nextBudgets, didMigrate };
 }
 
@@ -444,7 +521,8 @@ export const DEFAULT_BUDGETS: Budgets = {
   },
   subcategories: {
     "Supermercado": 230000,
-    "Verdulería y Carnicería": 110000,
+    "Verdulería": 55000,
+    "Carnicería": 55000,
     "Alquiler": 450000,
     "Expensas": 85000,
     "Luz": 28000,
@@ -583,7 +661,7 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     monto: 45580.00, 
     moneda: "ARS", 
     categoria: "Alimentación", 
-    subcategoria: "Verdulería y Carnicería",
+    subcategoria: "Carnicería",
     fecha: formatDate(9),
     tipo: "pareja",
     pagadoPor: "user2",
@@ -680,7 +758,7 @@ export const DEFAULT_TRANSACTIONS: Transaction[] = [
     monto: 19560.00, 
     moneda: "ARS", 
     categoria: "Alimentación", 
-    subcategoria: "Verdulería y Carnicería",
+    subcategoria: "Verdulería",
     fecha: formatDate(16),
     tipo: "pareja",
     pagadoPor: "user1",

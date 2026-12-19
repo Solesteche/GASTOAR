@@ -19,7 +19,7 @@ import {
   RotateCcw
 } from 'lucide-react';
 import { CategoryColors, CategoryMap } from '../types';
-import { makeSubFavKey } from '../data/initialData';
+import { makeSubFavKey, sortCategoryNames } from '../data/initialData';
 
 interface CategoriesSectionProps {
   categoryMap: CategoryMap;
@@ -99,7 +99,7 @@ export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
   const favCatSet = useMemo(() => new Set(favoriteCategories), [favoriteCategories]);
   const favSubSet = useMemo(() => new Set(favoriteSubcategories), [favoriteSubcategories]);
 
-  const categories = useMemo(() => Object.keys(categoryMap), [categoryMap]);
+  const categories = useMemo(() => sortCategoryNames(Object.keys(categoryMap)), [categoryMap]);
 
   const totalSubcategories = useMemo(() => {
     return (Object.values(categoryMap) as string[][]).reduce((acc, subs) => acc + (Array.isArray(subs) ? subs.length : 0), 0);
@@ -135,17 +135,7 @@ export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
       return nameMatch || aliasMatch || subMatch;
     });
 
-    return filtered.sort((a, b) => {
-      const aFavCat = favCatSet.has(a) ? 0 : 1;
-      const bFavCat = favCatSet.has(b) ? 0 : 1;
-      if (aFavCat !== bFavCat) return aFavCat - bFavCat;
-
-      const aHasFavSub = (categoryMap[a] || []).some(s => favSubSet.has(makeSubFavKey(a, s))) ? 0 : 1;
-      const bHasFavSub = (categoryMap[b] || []).some(s => favSubSet.has(makeSubFavKey(b, s))) ? 0 : 1;
-      if (aHasFavSub !== bHasFavSub) return aHasFavSub - bHasFavSub;
-
-      return categories.indexOf(a) - categories.indexOf(b);
-    });
+    return filtered;
   }, [categories, categoryMap, categoryAliases, searchTerm, showFavoritesOnly, favCatSet, favSubSet]);
 
   const handleOpenAddCategory = () => {
@@ -317,7 +307,7 @@ export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
           <div className="flex items-start gap-2.5">
             <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
             <p className="text-xs text-amber-900">
-              Tenés activo el catálogo oficial completo. Para crear tus propias categorías y subcategorías personalizadas, pasate al Plan Dúo o Plan Pro.
+              Podés editar el nombre, apodo o referencia y color de cada categoría. Para crear o eliminar categorías y subcategorías adicionales, pasate al Plan Dúo o Plan Pro.
             </p>
           </div>
           {onUpgradePlan && (
@@ -457,27 +447,33 @@ export const CategoriesSection: React.FC<CategoriesSectionProps> = ({
                       </button>
                     )}
 
+                    {onRenameCategory && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (editingCat === cat) {
+                            setEditingCat(null);
+                          } else {
+                            setEditingCat(cat);
+                            setEditCatName(cat);
+                            setEditCatAlias(categoryAliases[cat] || '');
+                            setEditCatColor(color);
+                          }
+                        }}
+                        className={`p-1.5 rounded-xl transition-colors cursor-pointer ${
+                          editingCat === cat
+                            ? 'text-white bg-[#6936F5]'
+                            : 'text-slate-600 dark:text-purple-200 bg-slate-100/80 dark:bg-purple-950/50 hover:text-[#6936F5] hover:bg-purple-100 dark:hover:bg-purple-900/60'
+                        }`}
+                        title={`Editar nombre, apodo y color de ${cat}`}
+                        aria-label={`Editar ${cat}`}
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
                     {canManageCategories && (
                       <>
-                        {onRenameCategory && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (editingCat === cat) {
-                                setEditingCat(null);
-                              } else {
-                                setEditingCat(cat);
-                                setEditCatName(cat);
-                                setEditCatAlias(categoryAliases[cat] || '');
-                                setEditCatColor(color);
-                              }
-                            }}
-                            className="p-1.5 rounded-xl text-slate-400 hover:text-[#6936F5] hover:bg-purple-50 dark:hover:bg-purple-950/50 transition-colors cursor-pointer"
-                            title={`Editar nombre, apodo y color de ${cat}`}
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
                         <button
                           type="button"
                           onClick={() => handleOpenAddSubcat(cat)}

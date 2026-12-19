@@ -30,11 +30,11 @@ export const MobileSubscriptionScreen: React.FC<MobileSubscriptionScreenProps> =
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('yearly');
   const [selectedPlanId, setSelectedPlanId] = useState<'basic' | 'premium'>('premium');
 
-  const proPlan = SUBSCRIPTION_PLANS.find(p => p.id === 'pareja') || {
-    id: 'pareja',
-    name: 'GastoAr PRO Ilimitado',
-    priceMonthly: 2999,
-    priceYearly: 26990,
+  const proPlan = SUBSCRIPTION_PLANS.find(p => p.id === 'pro_ai') || {
+    id: 'pro_ai',
+    name: 'Plan Pro & Asistente IA',
+    priceMonthly: 12500,
+    priceAnnual: 99000,
     features: [
       'Tarjetas y cuotas ilimitadas',
       'Alertas de vencimientos anticipadas',

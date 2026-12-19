@@ -11,6 +11,7 @@ import {
   Pencil
 } from 'lucide-react';
 import { CategoryColors, CategoryMap } from '../types';
+import { sortCategoryNames } from '../data/initialData';
 
 interface CategoryManagerModalProps {
   isOpen: boolean;
@@ -130,7 +131,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                     <span>Categorías estándar fijas (Plan Básico)</span>
                   </h4>
                   <p className="text-xs text-amber-800 leading-relaxed">
-                    Tu plan incluye todas las categorías base necesarias para registrar tus consumos (incluye <strong>Suscripciones & Plataformas</strong>). Para <strong>crear tus propias categorías, personalizar colores y añadir subcategorías ilimitadas</strong>, podés pasarte al Plan Dúo o Plan Pro.
+                    Podés usar el lápiz en cada categoría para <strong>editar su nombre, apodo o referencia y color</strong>. Para <strong>crear o eliminar categorías y subcategorías nuevas</strong>, pasate al Plan Dúo o Plan Pro.
                   </p>
                 </div>
               </div>
@@ -235,7 +236,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                     onChange={(e) => setTargetCategory(e.target.value)}
                     className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium focus:ring-2 focus:ring-[#7928CA]/20 focus:border-[#7928CA] focus:outline-none"
                   >
-                    {Object.keys(categoryMap).map((cat) => (
+                    {sortCategoryNames(Object.keys(categoryMap)).map((cat) => (
                       <option key={cat} value={cat}>{cat}</option>
                     ))}
                   </select>
@@ -273,9 +274,9 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
             </h4>
 
             <div className="space-y-2.5">
-              {(Object.entries(categoryMap) as [string, string[]][]).map(([cat, subs]) => {
+              {sortCategoryNames(Object.keys(categoryMap)).map((cat) => {
                 const color = categoryColors[cat] || '#7928CA';
-                const subList = subs || [];
+                const subList = categoryMap[cat] || [];
                 return (
                   <div
                     key={cat}
@@ -295,39 +296,42 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                         <span className="text-[10px] text-[#7928CA] bg-purple-50 px-1.5 py-0.5 rounded-md font-bold shrink-0">({subList.length} subcat)</span>
                       </div>
 
-                      {canManageCategories && (
-                        <div className="flex items-center gap-1 shrink-0">
-                          {onRenameCategory && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (editingCat === cat) {
-                                  setEditingCat(null);
-                                } else {
-                                  setEditingCat(cat);
-                                  setEditCatName(cat);
-                                  setEditCatAlias(categoryAliases[cat] || '');
-                                  setEditCatColor(color);
-                                }
-                              }}
-                              className="p-1 text-slate-400 hover:text-[#6936F5] transition-colors cursor-pointer"
-                              title="Editar nombre, apodo o color"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          {Object.keys(categoryMap).length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => onDeleteCategory(cat)}
-                              className="p-1 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
-                              title="Eliminar categoría"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      )}
+                      <div className="flex items-center gap-1 shrink-0">
+                        {onRenameCategory && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (editingCat === cat) {
+                                setEditingCat(null);
+                              } else {
+                                setEditingCat(cat);
+                                setEditCatName(cat);
+                                setEditCatAlias(categoryAliases[cat] || '');
+                                setEditCatColor(color);
+                              }
+                            }}
+                            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                              editingCat === cat
+                                ? 'bg-[#6936F5] text-white'
+                                : 'bg-white border border-purple-100 text-slate-500 hover:text-[#6936F5] hover:bg-purple-50'
+                            }`}
+                            title="Editar nombre, apodo o color"
+                            aria-label={`Editar ${cat}`}
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {canManageCategories && Object.keys(categoryMap).length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteCategory(cat)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
+                            title="Eliminar categoría"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {editingCat === cat && (

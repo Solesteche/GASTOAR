@@ -23,7 +23,7 @@ import {
 import { Budgets, CategoryMap, CoupleProfile, Transaction } from '../types';
 import { formatCurrency } from '../utils/formatters';
 import { InflationModeEngine } from '../InflationModeEngine';
-import { isLegacyCategoryAlias, sanitizeBudgetCategories } from '../data/initialData';
+import { isLegacyCategoryAlias, sanitizeBudgetCategories, sortCategoryNames } from '../data/initialData';
 
 interface BudgetModalProps {
   isOpen: boolean;
@@ -119,21 +119,14 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
       }, 0);
   }, [localBudgets.categories, localBudgets.subcategories, categoryMap]);
 
-  // Sort categories when modal opens so categories with budget entered appear first (stable while typing)
+  // Keep categories in fixed deterministic catalog order so rows never shift position
   const orderedCategories = useMemo(() => {
     const budgetKeys = Object.keys(budgets?.categories || {});
     const keys = Object.keys(categoryMap || {}).filter(
       cat => cat !== 'Ingresos' && !isLegacyCategoryAlias(cat, categoryMap, budgetKeys)
     );
-    return [...keys].sort((a, b) => {
-      const aSubs = (categoryMap[a] || []).reduce((s, sub) => s + (Number(budgets?.subcategories?.[sub]) || 0), 0);
-      const bSubs = (categoryMap[b] || []).reduce((s, sub) => s + (Number(budgets?.subcategories?.[sub]) || 0), 0);
-      const aHas = Math.max(Number(budgets?.categories?.[a] || 0), aSubs) > 0 ? 0 : 1;
-      const bHas = Math.max(Number(budgets?.categories?.[b] || 0), bSubs) > 0 ? 0 : 1;
-      if (aHas !== bHas) return aHas - bHas;
-      return keys.indexOf(a) - keys.indexOf(b);
-    });
-  }, [isOpen, categoryMap, budgets]);
+    return sortCategoryNames(keys);
+  }, [isOpen, categoryMap, budgets?.categories]);
 
   if (!isOpen) return null;
 

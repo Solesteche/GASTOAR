@@ -804,12 +804,23 @@ export const SubscriptionAdminPanel: React.FC<SubscriptionAdminPanelProps> = ({
     baseDate.setDate(baseDate.getDate() + days);
     const newDate = baseDate.toISOString().split('T')[0];
 
-    onUpdateSubscription(sub.id, {
+    const subUpdates: Partial<UserSubscription> = {
       nextRenewalDate: newDate,
       trialEndsDate: newDate,
       status: asActiveStatus ? 'active' : 'trial',
       notes: `${sub.notes ? sub.notes + ' | ' : ''}Prórroga de +${days} días otorgada el ${new Date().toLocaleDateString('es-AR')}`
-    });
+    };
+    onUpdateSubscription(sub.id, subUpdates);
+    if (sub.userEmail) {
+      fetch('/api/admin/accounts/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: sub.userEmail,
+          updates: subUpdates,
+        }),
+      }).then(() => fetchAccounts()).catch(() => {});
+    }
   };
 
   const exportSubsToCSV = () => {
@@ -1707,6 +1718,16 @@ export const SubscriptionAdminPanel: React.FC<SubscriptionAdminPanelProps> = ({
                                 onClick={() => {
                                   const nextStatus: SubscriptionStatus = sub.status === 'active' ? 'pending_payment' : 'active';
                                   onUpdateSubscription(sub.id, { status: nextStatus });
+                                  if (sub.userEmail) {
+                                    fetch('/api/admin/accounts/update', {
+                                      method: 'POST',
+                                      headers: { 'Content-Type': 'application/json' },
+                                      body: JSON.stringify({
+                                        email: sub.userEmail,
+                                        updates: { status: nextStatus },
+                                      }),
+                                    }).then(() => fetchAccounts()).catch(() => {});
+                                  }
                                 }}
                                 title={sub.status === 'active' ? 'Pausar Suscripción' : 'Activar Suscripción'}
                                 className={`p-1.5 rounded-lg border text-xs transition-colors cursor-pointer ${
@@ -2702,6 +2723,23 @@ export const SubscriptionAdminPanel: React.FC<SubscriptionAdminPanelProps> = ({
                 type="button"
                 onClick={() => {
                   onUpdateSubscription(editingSub.id, editingSub);
+                  if (editingSub.userEmail) {
+                    fetch('/api/admin/accounts/update', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        email: editingSub.userEmail,
+                        updates: {
+                          selectedPlanId: editingSub.planId,
+                          status: editingSub.status,
+                          billingCycle: editingSub.billingCycle,
+                          nextRenewalDate: editingSub.nextRenewalDate,
+                          trialEndsDate: editingSub.trialEndsDate || editingSub.nextRenewalDate,
+                          notes: editingSub.notes,
+                        },
+                      }),
+                    }).then(() => fetchAccounts()).catch(() => {});
+                  }
                   setEditingSub(null);
                 }}
                 className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold"
