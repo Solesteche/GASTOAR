@@ -115,6 +115,80 @@ interface DatabaseSchema {
   adminConfig?: any;
 }
 
+const SERVER_LEGACY_CATEGORY_TO_NEW: Record<string, string> = {
+  "alimentacion y bebidas": "Alimentación",
+  "alquiler": "Vivienda",
+  "expensas": "Vivienda",
+  "suscripciones y plataformas": "Servicios",
+  "suscripciones": "Servicios",
+  "transporte y movilidad": "Transporte",
+  "salud": "Salud y Bienestar",
+  "cuidado personal": "Salud y Bienestar",
+  "salud y cuidado personal": "Salud y Bienestar",
+  "entretenimiento": "Ocio",
+  "entretenimiento y ocio": "Ocio",
+  "entretenimiento, ocio y salidas": "Ocio",
+  "entretenimiento, ocio y suscripciones": "Ocio",
+  "indumentaria y calzado": "Compras",
+  "tecnologia, electronica y bazar": "Compras",
+  "tecnologia, electro y bazar": "Compras",
+  "educacion y formacion": "Otros",
+  "mascotas": "Otros",
+};
+
+function normalizeServerCatKey(value: string): string {
+  return (value || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/&/g, " y ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function normalizeServerTransactionCategories(transactions: any[]): { transactions: any[]; changed: boolean } {
+  let changed = false;
+  const next = transactions.map((tx) => {
+    if (!tx || tx.tipoTransaccion === "ingreso" || tx.categoria === "Ingresos") return tx;
+    const rawCat = String(tx.categoria || "").trim();
+    const normCat = normalizeServerCatKey(rawCat);
+    const mapped = SERVER_LEGACY_CATEGORY_TO_NEW[normCat];
+    let nextCat = mapped || rawCat;
+    let nextSub = tx.subcategoria;
+    const rawSubTrim = String(tx.subcategoria || "").trim();
+    const isEmptyOrGeneral = !rawSubTrim || rawSubTrim.toLowerCase() === "general";
+
+    if (mapped && nextCat !== rawCat && isEmptyOrGeneral) {
+      if (normCat === "alquiler") nextSub = "Alquiler";
+      else if (normCat === "expensas") nextSub = "Expensas";
+      else if (normCat === "mascotas") nextSub = "Mascotas";
+      else if (normCat === "suscripciones" || normCat === "suscripciones y plataformas") {
+        nextSub = "Streaming y Apps";
+      }
+    }
+
+    const normSub = normalizeServerCatKey(rawSubTrim);
+    if (normSub === "verduleria y carniceria" || normSub === "carniceria y verduleria") {
+      const hint = `${tx.concepto || ""} ${tx.descripcion || ""}`
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "");
+      if (/\b(carnic|carne|asado|pollo|granja|vacio|bife|milanesa|chorizo|cerdo|achura|peceto|nalga|entrana|matambre)/.test(hint)) {
+        nextSub = "Carnicería";
+      } else if (/\b(verdul|frut|verdura|papa|tomate|cebolla|lechuga|palta|banana|manzana|naranja|limon|zanahoria)/.test(hint)) {
+        nextSub = "Verdulería";
+      }
+    }
+
+    if (nextCat !== tx.categoria || nextSub !== tx.subcategoria) {
+      changed = true;
+      return { ...tx, categoria: nextCat, ...(nextSub !== undefined ? { subcategoria: nextSub } : {}) };
+    }
+    return tx;
+  });
+  return { transactions: next, changed };
+}
+
 function seedDefaultUsersIfNeeded(db: DatabaseSchema): boolean {
   if (!db.users) db.users = {};
   if (!db.accountsData) db.accountsData = {};
@@ -748,6 +822,14 @@ app.post("/api/auth/login", (req, res) => {
 
     // Retrieve full cloud data for this user / account
     const userData = db.accountsData[matchedUser.email] || db.accountsData[matchedUser.accountCode] || null;
+    if (userData && Array.isArray(userData.transactions)) {
+      const { transactions: unified, changed } = normalizeServerTransactionCategories(userData.transactions);
+      if (changed) {
+        userData.transactions = unified;
+        userData.updatedAt = Date.now();
+        saveDb(db);
+      }
+    }
     const activeSub = db.subscriptions?.[matchedUser.email] || userData?.subscriptions?.[0] || null;
     const effectiveAccount = activeSub?.planId
       ? { ...matchedUser, selectedPlanId: activeSub.planId }
@@ -877,6 +959,15 @@ app.get("/api/sync/load", (req, res) => {
       const emailFromCode = db.accountCodeToEmail[accountCode];
       if (emailFromCode) {
         account = db.users[emailFromCode];
+      }
+    }
+
+    if (data && Array.isArray(data.transactions)) {
+      const { transactions: unified, changed } = normalizeServerTransactionCategories(data.transactions);
+      if (changed) {
+        data.transactions = unified;
+        data.updatedAt = Date.now();
+        saveDb(db);
       }
     }
 

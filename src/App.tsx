@@ -226,7 +226,9 @@ import {
   DEFAULT_TRANSACTIONS,
   makeSubFavKey,
   migrateLegacyCategoryData,
+  migrateTransactionsCategories,
   computeEffectiveCategoryBudgets,
+  resolveCanonicalCategory,
   sanitizeBudgetCategories,
 } from './data/initialData';
 import { 
@@ -769,7 +771,7 @@ export default function App() {
       if (!saved || saved.length === 0) return [];
       const demoTxIds = new Set(DEFAULT_TRANSACTIONS.map(t => t.id));
       const cleanSaved = saved.filter(tx => tx && !demoTxIds.has(tx.id) && !String(tx.id).startsWith('tx-'));
-      return cleanSaved;
+      return migrateTransactionsCategories(cleanSaved).transactions;
     }
 
     if (saved.length > 0) {
@@ -1556,25 +1558,6 @@ export default function App() {
         }
         isRemoteUpdate.current = true;
 
-        if (Array.isArray(data.transactions)) {
-          const remoteStateTxs = data.transactions as Transaction[];
-          setTransactions((prev) => {
-            const roomShared = latestCoupleRoomRef.current?.sharedTransactions || [];
-            const prevShared = prev.filter((t) => t && t.tipo === 'pareja');
-            const remoteShared = remoteStateTxs.filter((t) => t && t.tipo === 'pareja');
-            const { merged: withRoom } = mergeSharedTransactionsForRoom(prevShared, roomShared);
-            const { merged: finalShared } = mergeSharedTransactionsForRoom(withRoom, remoteShared);
-            const privateTxs = remoteStateTxs.filter((t) => t && t.tipo !== 'pareja');
-            const combined = [...privateTxs, ...finalShared];
-            combined.sort((a, b) => {
-              const dateDiff = (b.fecha || '').localeCompare(a.fecha || '');
-              if (dateDiff !== 0) return dateDiff;
-              return (b.createdAt || 0) - (a.createdAt || 0);
-            });
-            return combined;
-          });
-        }
-
         let effectiveCategoryMap: CategoryMap = DEFAULT_CATEGORY_MAP;
         let didMigrateCategoryMap = false;
         let migratedBudgetsFromMap: Budgets | undefined;
@@ -1590,6 +1573,31 @@ export default function App() {
           setCategoryMap(effectiveCategoryMap);
         } else {
           setCategoryMap(DEFAULT_CATEGORY_MAP);
+        }
+
+        let didMigrateTransactions = false;
+        let migratedRemoteTxs: Transaction[] | undefined;
+        if (Array.isArray(data.transactions)) {
+          const rawRemoteTxs = data.transactions as Transaction[];
+          const txMigrated = migrateTransactionsCategories(rawRemoteTxs, effectiveCategoryMap);
+          didMigrateTransactions = txMigrated.didMigrate;
+          migratedRemoteTxs = txMigrated.transactions;
+          const remoteStateTxs = txMigrated.transactions;
+          setTransactions((prev) => {
+            const roomShared = latestCoupleRoomRef.current?.sharedTransactions || [];
+            const prevShared = prev.filter((t) => t && t.tipo === 'pareja');
+            const remoteShared = remoteStateTxs.filter((t) => t && t.tipo === 'pareja');
+            const { merged: withRoom } = mergeSharedTransactionsForRoom(prevShared, roomShared);
+            const { merged: finalShared } = mergeSharedTransactionsForRoom(withRoom, remoteShared);
+            const privateTxs = remoteStateTxs.filter((t) => t && t.tipo !== 'pareja');
+            const combined = [...privateTxs, ...finalShared];
+            combined.sort((a, b) => {
+              const dateDiff = (b.fecha || '').localeCompare(a.fecha || '');
+              if (dateDiff !== 0) return dateDiff;
+              return (b.createdAt || 0) - (a.createdAt || 0);
+            });
+            return migrateTransactionsCategories(combined, effectiveCategoryMap).transactions;
+          });
         }
 
         if (Array.isArray(data.favoriteCategories)) {
@@ -1631,13 +1639,16 @@ export default function App() {
           ...remoteAppBudgets,
           categories: sanitizedRemote.categories,
         };
-        if ((didMigrateCategoryMap || sanitizedRemote.didClean) && activeUserId) {
+        if ((didMigrateCategoryMap || sanitizedRemote.didClean || didMigrateTransactions) && activeUserId) {
           syncAppStateToFirestore(activeUserId, {
+            ...(didMigrateTransactions && migratedRemoteTxs ? { transactions: migratedRemoteTxs } : {}),
             categoryMap: effectiveCategoryMap,
             budgets: cleanRemoteBudgets,
             categoryCatalogVersion: CATEGORY_CATALOG_VERSION,
           }).catch(() => {});
-          syncBudgetsToFirestore(activeUserId, cleanRemoteBudgets).catch(() => {});
+          if (didMigrateCategoryMap || sanitizedRemote.didClean) {
+            syncBudgetsToFirestore(activeUserId, cleanRemoteBudgets).catch(() => {});
+          }
         }
         setBudgets((prev) => {
           const roomBudgets = latestCoupleRoomRef.current?.sharedBudgets;
@@ -2505,8 +2516,11 @@ export default function App() {
       if (filters.mode === 'individual' && tx.tipo !== 'individual' && tx.tipoTransaccion !== 'ingreso') return false;
       if (filters.mode === 'pareja' && tx.tipo !== 'pareja' && tx.tipoTransaccion !== 'ingreso') return false;
 
-      // 3. Category
-      if (filters.categoria !== 'ALL' && tx.categoria !== filters.categoria) return false;
+      // 3. Category (canonical so legacy aliases match unified category)
+      if (
+        filters.categoria !== 'ALL' &&
+        resolveCanonicalCategory(tx.categoria, categoryMap) !== resolveCanonicalCategory(filters.categoria, categoryMap)
+      ) return false;
 
       // 4. Subcategory
       if (filters.subcategoria !== 'ALL' && tx.subcategoria !== filters.subcategoria) return false;
@@ -2695,7 +2709,10 @@ export default function App() {
     }
 
     // Si había un filtro de categoría específico que ocultaría el movimiento recién guardado, resetear a 'ALL'
-    if (filters.categoria !== 'ALL' && filters.categoria !== savedTx.categoria) {
+    if (
+      filters.categoria !== 'ALL' &&
+      resolveCanonicalCategory(filters.categoria, categoryMap) !== resolveCanonicalCategory(savedTx.categoria, categoryMap)
+    ) {
       setFilters(prev => ({ ...prev, categoria: 'ALL', subcategoria: 'ALL' }));
     }
 
@@ -3643,11 +3660,6 @@ export default function App() {
         // Hydrate the account before enabling the cloud sync effects.
         // If Firestore has no state yet, start from a completely clean account.
         const state = cloudState || {};
-        setTransactions(
-          Array.isArray(state.transactions)
-            ? state.transactions as Transaction[]
-            : [],
-        );
         let hydratedCategoryMap: CategoryMap = DEFAULT_CATEGORY_MAP;
         let didMigrateHydratedMap = false;
         let migratedHydratedBudgets: Budgets | undefined;
@@ -3664,6 +3676,11 @@ export default function App() {
         } else {
           setCategoryMap(DEFAULT_CATEGORY_MAP);
         }
+        const rawHydratedTxs = Array.isArray(state.transactions)
+          ? (state.transactions as Transaction[])
+          : [];
+        const txHydratedMigrated = migrateTransactionsCategories(rawHydratedTxs, hydratedCategoryMap);
+        setTransactions(txHydratedMigrated.transactions);
         setFavoriteCategories(Array.isArray(state.favoriteCategories) ? state.favoriteCategories as string[] : []);
         setFavoriteSubcategories(Array.isArray(state.favoriteSubcategories) ? state.favoriteSubcategories as string[] : []);
         setFavoritePaymentMethods(Array.isArray(state.favoritePaymentMethods) ? state.favoritePaymentMethods as PaymentMethod[] : []);
@@ -3693,16 +3710,25 @@ export default function App() {
             categories: sanitizedHydrated.categories,
           };
           setBudgets(cleanHydratedBudgets);
-          if (didMigrateHydratedMap || sanitizedHydrated.didClean) {
+          if (didMigrateHydratedMap || sanitizedHydrated.didClean || txHydratedMigrated.didMigrate) {
             syncAppStateToFirestore(firebaseUser.uid, {
+              ...(txHydratedMigrated.didMigrate ? { transactions: txHydratedMigrated.transactions } : {}),
               categoryMap: hydratedCategoryMap,
               budgets: cleanHydratedBudgets,
               categoryCatalogVersion: CATEGORY_CATALOG_VERSION,
             }).catch(() => {});
-            syncBudgetsToFirestore(firebaseUser.uid, cleanHydratedBudgets).catch(() => {});
+            if (didMigrateHydratedMap || sanitizedHydrated.didClean) {
+              syncBudgetsToFirestore(firebaseUser.uid, cleanHydratedBudgets).catch(() => {});
+            }
           }
         } else {
           setBudgets({ categories: {}, subcategories: {} });
+          if (txHydratedMigrated.didMigrate) {
+            syncAppStateToFirestore(firebaseUser.uid, {
+              transactions: txHydratedMigrated.transactions,
+              categoryCatalogVersion: CATEGORY_CATALOG_VERSION,
+            }).catch(() => {});
+          }
         }
         setProfile(
           state.profile
@@ -3793,7 +3819,6 @@ export default function App() {
           const cleanTxs = Array.isArray(data.transactions)
             ? (data.transactions as Transaction[]).filter((t: any) => t && !demoTxIds.has(t.id) && !String(t.id).startsWith('tx-'))
             : [];
-          setTransactions(cleanTxs);
           const loginMigrated =
             data.categoryMap && Object.keys(data.categoryMap as object).length > 0
               ? migrateLegacyCategoryData(
@@ -3801,6 +3826,9 @@ export default function App() {
                   data.budgets && typeof data.budgets === 'object' ? (data.budgets as Budgets) : undefined
                 )
               : null;
+          const loginEffectiveMap = loginMigrated?.categoryMap || data.categoryMap || DEFAULT_CATEGORY_MAP;
+          const loginTxMigrated = migrateTransactionsCategories(cleanTxs, loginEffectiveMap);
+          setTransactions(loginTxMigrated.transactions);
           if (loginMigrated) {
             setCategoryMap(loginMigrated.categoryMap);
           } else if (data.categoryMap) {
@@ -4305,7 +4333,6 @@ export default function App() {
 
         const state = existingCloudState || existingServerData || {};
         clearPreviousSessionData();
-        setTransactions(Array.isArray(state.transactions) ? state.transactions as Transaction[] : []);
         let googleCategoryMap: CategoryMap = DEFAULT_CATEGORY_MAP;
         let googleDidMigrate = false;
         let googleMigratedBudgets: Budgets | undefined;
@@ -4322,6 +4349,9 @@ export default function App() {
         } else {
           setCategoryMap(DEFAULT_CATEGORY_MAP);
         }
+        const rawGoogleTxs = Array.isArray(state.transactions) ? (state.transactions as Transaction[]) : [];
+        const googleTxMigrated = migrateTransactionsCategories(rawGoogleTxs, googleCategoryMap);
+        setTransactions(googleTxMigrated.transactions);
         setFavoriteCategories(Array.isArray(state.favoriteCategories) ? state.favoriteCategories as string[] : []);
         setFavoriteSubcategories(Array.isArray(state.favoriteSubcategories) ? state.favoriteSubcategories as string[] : []);
         setFavoritePaymentMethods(Array.isArray(state.favoritePaymentMethods) ? state.favoritePaymentMethods as PaymentMethod[] : []);
@@ -4348,16 +4378,25 @@ export default function App() {
             categories: sanitizedGoogle.categories,
           };
           setBudgets(cleanGoogleBudgets);
-          if (googleDidMigrate || sanitizedGoogle.didClean) {
+          if (googleDidMigrate || sanitizedGoogle.didClean || googleTxMigrated.didMigrate) {
             syncAppStateToFirestore(user.uid, {
+              ...(googleTxMigrated.didMigrate ? { transactions: googleTxMigrated.transactions } : {}),
               categoryMap: googleCategoryMap,
               budgets: cleanGoogleBudgets,
               categoryCatalogVersion: CATEGORY_CATALOG_VERSION,
             }).catch(() => {});
-            syncBudgetsToFirestore(user.uid, cleanGoogleBudgets).catch(() => {});
+            if (googleDidMigrate || sanitizedGoogle.didClean) {
+              syncBudgetsToFirestore(user.uid, cleanGoogleBudgets).catch(() => {});
+            }
           }
         } else {
           setBudgets({ categories: {}, subcategories: {} });
+          if (googleTxMigrated.didMigrate) {
+            syncAppStateToFirestore(user.uid, {
+              transactions: googleTxMigrated.transactions,
+              categoryCatalogVersion: CATEGORY_CATALOG_VERSION,
+            }).catch(() => {});
+          }
         }
         setSettlementHistory(Array.isArray(state.settlementHistory) ? state.settlementHistory as SettlementRecord[] : []);
         setGoals(Array.isArray(state.goals) ? state.goals as Goal[] : []);

@@ -281,9 +281,12 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
 
   const realByCategory = useMemo(() => {
     const map: Record<string, number> = {};
-    transactions.filter(tx => tx && tx.tipoTransaccion !== 'ingreso').forEach(tx => { map[tx.categoria] = (map[tx.categoria] || 0) + Number(tx.monto || 0); });
+    transactions.filter(tx => tx && tx.tipoTransaccion !== 'ingreso' && tx.categoria !== 'Ingresos').forEach(tx => {
+      const cat = resolveCanonicalCategory(tx.categoria, categoryMap);
+      map[cat] = (map[cat] || 0) + Number(tx.monto || 0);
+    });
     return map;
-  }, [transactions]);
+  }, [transactions, categoryMap]);
 
   const projection = useMemo(() => {
     const factor = 1 + projectionPercent / 100;

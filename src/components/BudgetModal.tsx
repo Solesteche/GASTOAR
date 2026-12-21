@@ -23,7 +23,7 @@ import {
 import { Budgets, CategoryMap, CoupleProfile, Transaction } from '../types';
 import { formatCurrency } from '../utils/formatters';
 import { InflationModeEngine } from '../InflationModeEngine';
-import { isLegacyCategoryAlias, sanitizeBudgetCategories, sortCategoryNames } from '../data/initialData';
+import { isLegacyCategoryAlias, resolveCanonicalCategory, sanitizeBudgetCategories, sortCategoryNames } from '../data/initialData';
 
 interface BudgetModalProps {
   isOpen: boolean;
@@ -99,12 +99,13 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
   const realExpensesByCategory = useMemo(() => {
     const expenses: Record<string, number> = {};
     (transactions || []).forEach(tx => {
-      if (tx && tx.tipoTransaccion !== 'ingreso') {
-        expenses[tx.categoria] = (expenses[tx.categoria] || 0) + (tx.monto || 0);
+      if (tx && tx.tipoTransaccion !== 'ingreso' && tx.categoria !== 'Ingresos') {
+        const cat = resolveCanonicalCategory(tx.categoria, categoryMap);
+        expenses[cat] = (expenses[cat] || 0) + (Number(tx.monto) || 0);
       }
     });
     return expenses;
-  }, [transactions]);
+  }, [transactions, categoryMap]);
 
   // Total current vs total calculated
   const totalCurrentBudget = useMemo(() => {

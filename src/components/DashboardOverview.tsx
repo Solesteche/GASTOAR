@@ -650,7 +650,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     const catMap: Record<string, number> = {};
     (monthExpensesList || []).forEach(t => {
       if (!t) return;
-      const cat = t.categoria || 'Otros';
+      const cat = resolveCanonicalCategory(t.categoria || 'Otros', categoryMap);
       catMap[cat] = (catMap[cat] || 0) + (t.monto || 0);
     });
     const sorted = Object.entries(catMap).sort((a, b) => b[1] - a[1]);

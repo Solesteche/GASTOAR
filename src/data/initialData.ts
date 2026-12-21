@@ -153,9 +153,21 @@ export function resolveCanonicalCategory(
 ): string {
   const raw = (category || '').trim();
   if (!raw) return 'Otros';
-  if (categoryMap && raw in categoryMap) return raw;
+  if (raw === 'Ingresos') return raw;
 
   const norm = normalizeCategoryKey(raw);
+  const mapped = NORMALIZED_LEGACY_TO_NEW[norm];
+
+  // Always map known legacy aliases when they differ from their canonical target
+  // and either no map context exists or the target exists / is a legacy duplicate.
+  if (mapped && normalizeCategoryKey(mapped) !== norm) {
+    if (!categoryMap || mapped in categoryMap || isLegacyCategoryAlias(raw, categoryMap)) {
+      return mapped;
+    }
+  }
+
+  if (categoryMap && raw in categoryMap) return raw;
+
   if (categoryMap) {
     const matchedKey = Object.keys(categoryMap).find(
       (k) => normalizeCategoryKey(k) === norm
@@ -163,10 +175,7 @@ export function resolveCanonicalCategory(
     if (matchedKey) return matchedKey;
   }
 
-  const mapped = NORMALIZED_LEGACY_TO_NEW[norm];
-  if (mapped && (!categoryMap || mapped in categoryMap)) {
-    return mapped;
-  }
+  if (mapped) return mapped;
 
   return raw;
 }
@@ -444,6 +453,70 @@ export function migrateLegacyCategoryData(
 
   const didMigrate = hasLegacyMap || didSplitSub || didCleanBudgets || didSplitSubBudget;
   return { categoryMap: nextMap, budgets: nextBudgets, didMigrate };
+}
+
+/**
+ * Unifies legacy category names on user transactions (e.g. "Salud" -> "Salud y Bienestar",
+ * "Alimentación & Bebidas" -> "Alimentación", "Alquiler"/"Expensas" -> "Vivienda", etc.)
+ * while preserving original intent in subcategoria where appropriate and splitting
+ * combined "Verdulería y Carnicería" subcategories when the concept/description is clear.
+ */
+export function migrateTransactionsCategories(
+  transactions: Transaction[],
+  categoryMap?: CategoryMap
+): { transactions: Transaction[]; didMigrate: boolean } {
+  if (!Array.isArray(transactions) || transactions.length === 0) {
+    return { transactions: [], didMigrate: false };
+  }
+
+  let didMigrate = false;
+  const nextTransactions = transactions.map((tx) => {
+    if (!tx) return tx;
+    if (tx.tipoTransaccion === 'ingreso' || tx.categoria === 'Ingresos') return tx;
+
+    const rawCat = (tx.categoria || '').trim();
+    const normCat = normalizeCategoryKey(rawCat);
+    const canonicalCat = rawCat ? resolveCanonicalCategory(rawCat, categoryMap) : 'Otros';
+
+    let nextSub = tx.subcategoria;
+    const rawSubTrim = (tx.subcategoria || '').trim();
+    const isEmptyOrGeneral = !rawSubTrim || rawSubTrim.toLowerCase() === 'general';
+
+    if (canonicalCat !== rawCat) {
+      if (isEmptyOrGeneral) {
+        if (normCat === 'alquiler') nextSub = 'Alquiler';
+        else if (normCat === 'expensas') nextSub = 'Expensas';
+        else if (normCat === 'mascotas') nextSub = 'Mascotas';
+        else if (normCat === 'suscripciones' || normCat === 'suscripciones y plataformas') {
+          nextSub = 'Streaming y Apps';
+        }
+      }
+    }
+
+    if (rawSubTrim && isCombinedVerduleriaCarniceria(rawSubTrim)) {
+      const hint = `${tx.concepto || ''} ${tx.descripcion || ''}`
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      if (/\b(carnic|carne|asado|pollo|granja|vacio|bife|milanesa|chorizo|cerdo|achura|peceto|nalga|entrana|matambre)/.test(hint)) {
+        nextSub = 'Carnicería';
+      } else if (/\b(verdul|frut|verdura|papa|tomate|cebolla|lechuga|palta|banana|manzana|naranja|limon|zanahoria)/.test(hint)) {
+        nextSub = 'Verdulería';
+      }
+    }
+
+    if (canonicalCat !== tx.categoria || nextSub !== tx.subcategoria) {
+      didMigrate = true;
+      return {
+        ...tx,
+        categoria: canonicalCat,
+        ...(nextSub !== undefined ? { subcategoria: nextSub } : {}),
+      };
+    }
+    return tx;
+  });
+
+  return { transactions: nextTransactions, didMigrate };
 }
 
 export const DEFAULT_CATEGORY_COLORS: CategoryColors = {

@@ -32,7 +32,7 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { Budgets, Goal, SettlementRecord, Transaction, UserAccount, Vencimiento } from '../types';
-import { sanitizeBudgetCategories } from '../data/initialData';
+import { migrateTransactionsCategories, sanitizeBudgetCategories } from '../data/initialData';
 
 // 1. Initialize Firebase App and Firestore with required firestoreDatabaseId
 const app = initializeApp(firebaseConfig);
@@ -809,10 +809,11 @@ export function mergeSharedTransactionsForRoom(
       }
     }
   }
-  const merged = Array.from(map.values())
+  const rawMerged = Array.from(map.values())
     .sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''))
     .slice(0, 2000);
-  return { merged, changedVsRemote };
+  const { transactions: merged, didMigrate } = migrateTransactionsCategories(rawMerged);
+  return { merged, changedVsRemote: changedVsRemote || didMigrate };
 }
 
 function mergeSettlementsForRoom(

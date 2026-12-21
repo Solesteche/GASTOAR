@@ -11,6 +11,7 @@ import {
   ArrowUpRight
 } from 'lucide-react';
 import { CategoryColors, CategoryMap, Transaction } from '../types';
+import { resolveCanonicalCategory } from '../data/initialData';
 
 interface ChartsSectionProps {
   transactions: Transaction[];
@@ -186,7 +187,7 @@ export const ChartsSection: React.FC<ChartsSectionProps> = ({
   const categorySummary = useMemo(() => {
     const catMap: Record<string, number> = {};
     filteredTxs.forEach(t => {
-      const cat = t.categoria || 'Otros';
+      const cat = resolveCanonicalCategory(t.categoria || 'Otros', categoryMap);
       catMap[cat] = (catMap[cat] || 0) + (t.monto || 0);
     });
 
@@ -199,7 +200,7 @@ export const ChartsSection: React.FC<ChartsSectionProps> = ({
       const emoji = CATEGORY_EMOJIS[name] || '📦';
       return { name, amount, pct, color, emoji };
     });
-  }, [filteredTxs, categoryColors]);
+  }, [filteredTxs, categoryColors, categoryMap]);
 
   let currentDonutAngle = 0;
   const donutSegments = categorySummary.map(item => {
