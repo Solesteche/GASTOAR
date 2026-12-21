@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { CoupleProfile, Transaction, CategoryMap, CategoryColors } from '../types';
 import { calculateCoupleBalances, formatCurrency, formatDateEs } from '../utils/formatters';
+import { resolveCanonicalCategory, sortCategoryNames } from '../data/initialData';
 
 interface CoupleBalanceSectionProps {
   transactions: Transaction[];
@@ -70,6 +71,7 @@ export const CoupleBalanceSection: React.FC<CoupleBalanceSectionProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [payerFilter, setPayerFilter] = useState<'ALL' | 'user1' | 'user2'>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
+  const [subcategoryFilter, setSubcategoryFilter] = useState<string>('ALL');
 
   const currentMonthKey = useMemo(() => {
     const now = new Date();
@@ -149,20 +151,41 @@ export const CoupleBalanceSection: React.FC<CoupleBalanceSectionProps> = ({
         const txPayerRole = isTxUser1Payer(t) ? 'user1' : 'user2';
         if (txPayerRole !== payerFilter) return false;
       }
-      if (categoryFilter !== 'ALL' && t.categoria !== categoryFilter) {
+      if (
+        categoryFilter !== 'ALL' &&
+        resolveCanonicalCategory(t.categoria || 'Otros', categoryMap) !== resolveCanonicalCategory(categoryFilter, categoryMap)
+      ) {
+        return false;
+      }
+      if (subcategoryFilter !== 'ALL' && (t.subcategoria || '').trim() !== subcategoryFilter) {
         return false;
       }
       return true;
     }).sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime());
-  }, [coupleTransactions, searchTerm, payerFilter, categoryFilter, u1NameLower]);
+  }, [coupleTransactions, searchTerm, payerFilter, categoryFilter, subcategoryFilter, categoryMap, u1NameLower]);
 
   const availableCategories = useMemo(() => {
     const set = new Set<string>();
     coupleTransactions.forEach(t => {
-      if (t.categoria) set.add(t.categoria);
+      if (t.categoria) set.add(resolveCanonicalCategory(t.categoria, categoryMap));
     });
-    return Array.from(set);
-  }, [coupleTransactions]);
+    return sortCategoryNames(Array.from(set));
+  }, [coupleTransactions, categoryMap]);
+
+  const availableSubcategories = useMemo(() => {
+    const set = new Set<string>();
+    const targetCat = categoryFilter !== 'ALL'
+      ? resolveCanonicalCategory(categoryFilter, categoryMap)
+      : null;
+    coupleTransactions.forEach(t => {
+      if (targetCat && resolveCanonicalCategory(t.categoria || 'Otros', categoryMap) !== targetCat) {
+        return;
+      }
+      const sub = (t.subcategoria || '').trim();
+      if (sub) set.add(sub);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }));
+  }, [coupleTransactions, categoryFilter, categoryMap]);
 
   const currentUserPaid = isUser1 ? periodDebtInfo.user1Paid : periodDebtInfo.user2Paid;
   const partnerPaid = isUser1 ? periodDebtInfo.user2Paid : periodDebtInfo.user1Paid;
@@ -434,12 +457,31 @@ export const CoupleBalanceSection: React.FC<CoupleBalanceSectionProps> = ({
             {availableCategories.length > 0 && (
               <select
                 value={categoryFilter}
-                onChange={e => setCategoryFilter(e.target.value)}
+                onChange={e => {
+                  setCategoryFilter(e.target.value);
+                  setSubcategoryFilter('ALL');
+                }}
                 className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-400"
               >
                 <option value="ALL">Todas las categorías</option>
                 {availableCategories.map(cat => (
                   <option key={cat} value={cat}>{cat}</option>
+                ))}
+              </select>
+            )}
+
+            {/* Subcategory Filter */}
+            {availableSubcategories.length > 0 && (
+              <select
+                value={subcategoryFilter}
+                onChange={e => setSubcategoryFilter(e.target.value)}
+                className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-400"
+              >
+                <option value="ALL">
+                  {categoryFilter !== 'ALL' ? `Todas de ${categoryFilter}` : 'Todas las subcategorías'}
+                </option>
+                {availableSubcategories.map(sub => (
+                  <option key={sub} value={sub}>{sub}</option>
                 ))}
               </select>
             )}

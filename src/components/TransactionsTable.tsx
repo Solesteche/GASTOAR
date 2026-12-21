@@ -40,7 +40,8 @@ import {
   Upload,
   FileText,
   Paperclip,
-  Camera
+  Camera,
+  Tag
 } from 'lucide-react';
 import { 
   CategoryColors, 
@@ -52,6 +53,7 @@ import {
   Transaction 
 } from '../types';
 import { formatCurrency, formatDateEs } from '../utils/formatters';
+import { resolveCanonicalCategory, sortCategoryNames } from '../data/initialData';
 
 interface TransactionsTableProps {
   transactions?: Transaction[];
@@ -437,20 +439,26 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
   );
   const isModeFiltered = Boolean(activeFilters.mode && activeFilters.mode !== 'all');
   const isCategoryFiltered = Boolean(activeFilters.categoria && activeFilters.categoria !== 'ALL');
+  const isSubcategoryFiltered = Boolean(activeFilters.subcategoria && activeFilters.subcategoria !== 'ALL');
   const isSearchFiltered = Boolean(activeFilters.search && activeFilters.search.trim() !== '');
 
-  const activeFiltersCount = (isDateFiltered ? 1 : 0) + (isModeFiltered ? 1 : 0) + (isCategoryFiltered ? 1 : 0) + (isSearchFiltered ? 1 : 0);
+  const activeFiltersCount =
+    (isDateFiltered ? 1 : 0) +
+    (isModeFiltered ? 1 : 0) +
+    (isCategoryFiltered ? 1 : 0) +
+    (isSubcategoryFiltered ? 1 : 0) +
+    (isSearchFiltered ? 1 : 0);
 
-  // Category totals for horizontal carousel: compute spending per category across transactions
+  // Category totals for filter dropdown (canonicalized so legacy names unify)
   const categoryTotals = useMemo(() => {
     const totals: Record<string, number> = {};
     (effectiveTransactions || []).forEach(t => {
       if (!t || t.tipoTransaccion === 'ingreso') return;
-      const cat = t.categoria || 'Otros';
+      const cat = resolveCanonicalCategory(t.categoria || 'Otros', categoryMap);
       totals[cat] = (totals[cat] || 0) + Math.abs(t.monto || 0);
     });
     return totals;
-  }, [effectiveTransactions]);
+  }, [effectiveTransactions, categoryMap]);
 
   // Only show categories that have actual expenses (> 0), or the currently selected category
   const categoriesWithSpending = useMemo(() => {
@@ -459,12 +467,57 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
       .sort((a, b) => Number(b[1]) - Number(a[1])) // highest expense first
       .map(([catName]) => catName);
 
-    // If no category has spending > 0, fallback to known categories with transactions
     if (activeWithSpending.length === 0) {
-      return Object.keys(categoryMap).slice(0, 6);
+      return sortCategoryNames(Object.keys(categoryMap)).slice(0, 6);
     }
     return activeWithSpending;
   }, [categoryTotals, activeFilters.categoria, categoryMap]);
+
+  // Subcategory totals & options (scoped to selected category when one is active)
+  const subcategoryTotals = useMemo(() => {
+    const totals: Record<string, number> = {};
+    const targetCat = isCategoryFiltered
+      ? resolveCanonicalCategory(activeFilters.categoria, categoryMap)
+      : null;
+    (effectiveTransactions || []).forEach(t => {
+      if (!t || t.tipoTransaccion === 'ingreso') return;
+      const sub = (t.subcategoria || '').trim();
+      if (!sub) return;
+      if (targetCat && resolveCanonicalCategory(t.categoria || 'Otros', categoryMap) !== targetCat) {
+        return;
+      }
+      totals[sub] = (totals[sub] || 0) + Math.abs(t.monto || 0);
+    });
+    return totals;
+  }, [effectiveTransactions, isCategoryFiltered, activeFilters.categoria, categoryMap]);
+
+  const subcategoryOptions = useMemo(() => {
+    const withSpending = Object.entries(subcategoryTotals)
+      .filter(([subName, amount]) => Number(amount) > 0 || activeFilters.subcategoria === subName)
+      .sort((a, b) => Number(b[1]) - Number(a[1]))
+      .map(([subName]) => subName);
+
+    const catalogSubs = new Set<string>();
+    if (isCategoryFiltered) {
+      const targetCat = resolveCanonicalCategory(activeFilters.categoria, categoryMap);
+      (categoryMap[targetCat] || []).forEach(s => {
+        if (s && s.trim()) catalogSubs.add(s.trim());
+      });
+    } else {
+      Object.values(categoryMap).forEach(list => {
+        if (!Array.isArray(list)) return;
+        list.forEach(s => {
+          if (typeof s === 'string' && s.trim()) catalogSubs.add(s.trim());
+        });
+      });
+    }
+
+    const withoutSpending = Array.from(catalogSubs)
+      .filter(s => !withSpending.includes(s))
+      .sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }));
+
+    return { withSpending, withoutSpending };
+  }, [subcategoryTotals, isCategoryFiltered, activeFilters.categoria, activeFilters.subcategoria, categoryMap]);
 
   // Sort transactions
   const sortedTransactions = useMemo(() => {
@@ -781,11 +834,19 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                 </button>
               </span>
             )}
+            {isSubcategoryFiltered && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-purple-50 text-[#6F2EC5] border border-purple-200 text-[11px] font-bold shadow-2xs">
+                <span>Subcategoría: {activeFilters.subcategoria}</span>
+                <button type="button" onClick={() => onFilterChange({ subcategoria: 'ALL' })} className="hover:text-purple-900 cursor-pointer ml-0.5">
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
           </div>
         )}
 
-        {/* 3 Dropdown Filter Pills (Responsive on mobile, Active visual indicators) */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        {/* 4 Dropdown Filter Pills (Responsive on mobile, Active visual indicators) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           
           {/* Pill 1: Fecha */}
           <div className="relative">
@@ -952,11 +1013,63 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                     {cat} {categoryTotals[cat] ? `(${formatCurrency(categoryTotals[cat], profile.currency)})` : ''}
                   </option>
                 ))}
-                {Object.keys(categoryMap)
+                {sortCategoryNames(Object.keys(categoryMap))
                   .filter(c => !categoriesWithSpending.includes(c))
                   .map((cat) => (
                     <option key={cat} value={cat}>{cat}</option>
                   ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Pill 4: Subcategoría */}
+          <div className="relative">
+            <div className={`w-full border rounded-2xl p-2.5 flex items-center justify-between gap-2.5 transition-all text-left cursor-pointer group shadow-2xs relative overflow-hidden ${
+              isSubcategoryFiltered
+                ? 'bg-purple-50/70 border-[#6F2EC5] ring-1 ring-purple-400/30'
+                : 'bg-slate-50 hover:bg-purple-50/50 border-slate-200/80 hover:border-purple-300'
+            }`}>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                  isSubcategoryFiltered ? 'bg-[#6F2EC5] text-white shadow-2xs' : 'bg-purple-100/70 text-[#6F2EC5]'
+                }`}>
+                  <Tag className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="block text-[10px] font-medium text-slate-400 leading-tight">
+                      Subcategoría
+                    </span>
+                    {isSubcategoryFiltered && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#6F2EC5]" />
+                    )}
+                  </div>
+                  <span className={`block text-xs font-bold leading-tight truncate transition-colors ${
+                    isSubcategoryFiltered ? 'text-[#6F2EC5]' : 'text-slate-800 group-hover:text-[#6F2EC5]'
+                  }`}>
+                    {activeFilters.subcategoria === 'ALL' ? 'Todas' : activeFilters.subcategoria}
+                  </span>
+                </div>
+              </div>
+              <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+
+              <select
+                value={activeFilters.subcategoria || 'ALL'}
+                onChange={(e) => onFilterChange({ subcategoria: e.target.value })}
+                className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
+                title="Filtrar por subcategoría"
+              >
+                <option value="ALL">
+                  {isCategoryFiltered ? `Todas de ${activeFilters.categoria}` : 'Todas las Subcategorías'}
+                </option>
+                {subcategoryOptions.withSpending.map((sub) => (
+                  <option key={sub} value={sub}>
+                    {sub} {subcategoryTotals[sub] ? `(${formatCurrency(subcategoryTotals[sub], profile.currency)})` : ''}
+                  </option>
+                ))}
+                {subcategoryOptions.withoutSpending.map((sub) => (
+                  <option key={sub} value={sub}>{sub}</option>
+                ))}
               </select>
             </div>
           </div>
