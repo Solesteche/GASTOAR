@@ -707,8 +707,8 @@ export function parseVoiceExpenseLocally(
   const fecha = parseSpokenDate(lower);
 
   // 6. Classify Category & Subcategory based on Argentine market terms
-  let categoria = tipoOperacion === 'ingreso' ? 'Ingresos' : (tipoOperacion === 'meta' ? 'Ahorro' : 'Alimentación & Bebidas');
-  let subcategoria = tipoOperacion === 'ingreso' ? 'Sueldo' : (tipoOperacion === 'meta' ? 'Metas & Fondos' : 'Supermercado & Hipermercado');
+  let categoria = tipoOperacion === 'ingreso' ? 'Ingresos' : (tipoOperacion === 'meta' ? 'Ahorro' : 'Alimentación');
+  let subcategoria = tipoOperacion === 'ingreso' ? 'Sueldo' : (tipoOperacion === 'meta' ? 'Metas & Fondos' : 'Supermercado');
   let concepto = tipoOperacion === 'meta' 
     ? `Aporte a meta ${metaNombre || 'Ahorro'}` 
     : (tipoOperacion === 'ingreso' ? 'Ingreso registrado' : 'Gasto por voz');
@@ -749,8 +749,8 @@ export function parseVoiceExpenseLocally(
     if (categoryMap && categoryMap[categoria]) {
       if (!categoryMap[categoria].includes(targetSub)) {
         const found = categoryMap[categoria].find(s => 
-          s.toLowerCase().includes('supermercado') || 
-          s.toLowerCase().includes(targetSub.toLowerCase())
+          s.toLowerCase().includes(targetSub.toLowerCase()) ||
+          targetSub.toLowerCase().includes(s.toLowerCase())
         );
         if (found) targetSub = found;
       }
@@ -765,7 +765,6 @@ export function parseVoiceExpenseLocally(
   }
 
   // 6.2 Category Fallback Classification (Categorías/comercios preference list)
-  // el súper · supermercado · farmacia · nafta · estación de servicio · almacén · kiosco · verdulería · restaurante · delivery · alquiler · expensas · luz · gas · internet · celular
   if (!learnedPreferenceApplied && tipoOperacion === 'gasto') {
     // 1. Supermercados (including specific Supermercado Día rule)
     const isDiaExpense = /(?:gast[eé]|compr[eé]|pagu[eé]|\$?\d+|\b)\s*(?:en\s+)?d[ií]a\b|supermercado\s+d[ií]a/i.test(lower) ||
@@ -791,10 +790,10 @@ export function parseVoiceExpenseLocally(
       lower.includes('el super') ||
       lower.includes('el súper')
     ) {
-      categoria = 'Alimentación & Bebidas';
-      let superSub = 'Supermercado & Hipermercado';
-      if (categoryMap && categoryMap['Alimentación & Bebidas']) {
-        const found = categoryMap['Alimentación & Bebidas'].find(s => s.toLowerCase().includes('supermercado'));
+      categoria = 'Alimentación';
+      let superSub = 'Supermercado';
+      if (categoryMap && categoryMap['Alimentación']) {
+        const found = categoryMap['Alimentación'].find(s => s.toLowerCase().includes('supermercado'));
         if (found) superSub = found;
       }
       subcategoria = superSub;
@@ -811,15 +810,15 @@ export function parseVoiceExpenseLocally(
     }
     // 2. Farmacia & Salud
     else if (lower.includes('farmacity') || lower.includes('farmacia') || lower.includes('remedio') || lower.includes('medicamento') || lower.includes('médico') || lower.includes('prepaga')) {
-      categoria = 'Salud';
-      subcategoria = 'Farmacia & Medicamentos';
+      categoria = 'Salud y Bienestar';
+      subcategoria = lower.includes('prepaga') ? 'Prepaga' : (lower.includes('médico') ? 'Médicos' : 'Farmacia');
       concepto = lower.includes('farmacity') ? 'Farmacity' : 'Farmacia';
       hasExplicitCategory = true;
     }
-    // 2.1 Cuidado Personal
+    // 2.1 Cuidado Personal / Gimnasio
     else if (lower.includes('peluqueria') || lower.includes('peluquería') || lower.includes('barberia') || lower.includes('barbería') || lower.includes('gimnasio') || lower.includes('estetica') || lower.includes('estética') || lower.includes('masaje') || lower.includes('uñas')) {
-      categoria = 'Cuidado Personal';
-      subcategoria = 'Peluquería, Barbería & Estética';
+      categoria = 'Salud y Bienestar';
+      subcategoria = lower.includes('gimnasio') ? 'Gimnasio' : 'Peluquería y Estética';
       concepto = lower.includes('gimnasio') ? 'Gimnasio' : 'Peluquería';
       hasExplicitCategory = true;
     }
@@ -837,8 +836,8 @@ export function parseVoiceExpenseLocally(
       lower.includes('estacion') ||
       lower.includes('estación')
     ) {
-      categoria = 'Transporte & Movilidad';
-      subcategoria = 'Combustible (Nafta / GNC)';
+      categoria = 'Transporte';
+      subcategoria = 'Combustible';
       if (lower.includes('ypf')) concepto = 'YPF';
       else if (lower.includes('shell')) concepto = 'Shell';
       else if (lower.includes('axion')) concepto = 'Axion';
@@ -847,19 +846,19 @@ export function parseVoiceExpenseLocally(
     }
     // 4. Almacén / Kiosco
     else if (lower.includes('almacen') || lower.includes('almacén') || lower.includes('kiosco') || lower.includes('quiosco') || lower.includes('kiosko')) {
-      categoria = 'Alimentación & Bebidas';
-      subcategoria = 'Kiosco & Almacén de barrio';
+      categoria = 'Alimentación';
+      subcategoria = 'Kiosco y Panadería';
       concepto = (lower.includes('almacen') || lower.includes('almacén')) ? 'Almacén' : 'Kiosco';
       hasExplicitCategory = true;
     }
     // 5. Verdulería
     else if (lower.includes('verduleria') || lower.includes('verdulería') || lower.includes('fruteria') || lower.includes('frutería') || lower.includes('verdura')) {
-      categoria = 'Alimentación & Bebidas';
-      subcategoria = 'Verdulería & Frutería';
+      categoria = 'Alimentación';
+      subcategoria = 'Verdulería';
       concepto = 'Verdulería';
       hasExplicitCategory = true;
     }
-    // 6. Delivery (delivery / helado / pizzeria / pizza / empanadas / heladeria / sushi / rappi / pedidos ya)
+    // 6. Delivery
     else if (
       lower.includes('delivery') ||
       lower.includes('pedidosya') ||
@@ -875,8 +874,8 @@ export function parseVoiceExpenseLocally(
       lower.includes('empanadas') ||
       lower.includes('sushi')
     ) {
-      categoria = 'Alimentación & Bebidas';
-      subcategoria = 'Delivery (PedidosYa / Rappi)';
+      categoria = 'Alimentación';
+      subcategoria = 'Delivery';
       if (lower.includes('rappi')) concepto = 'Rappi';
       else if (lower.includes('pedidosya') || lower.includes('pedidos ya')) concepto = 'PedidosYa';
       else if (lower.includes('heladeria') || lower.includes('heladería')) concepto = 'Heladería';
@@ -890,41 +889,41 @@ export function parseVoiceExpenseLocally(
     }
     // 7. Restaurante / Bares
     else if (lower.includes('restaurante') || lower.includes('resto') || /\bbar\b/i.test(lower) || lower.includes('cafeteria') || /\bcaf[eé]\b/i.test(lower) || lower.includes('starbucks') || lower.includes('havanna')) {
-      categoria = 'Alimentación & Bebidas';
-      subcategoria = 'Restaurantes, Bares & Cafeterías';
+      categoria = 'Alimentación';
+      subcategoria = 'Salidas y Café';
       concepto = lower.includes('starbucks') ? 'Starbucks' : lower.includes('havanna') ? 'Havanna' : 'Restaurante';
       hasExplicitCategory = true;
     }
     // 8. Carnicería / Panadería
     else if (lower.includes('carniceria') || lower.includes('carnicería') || /\bcarne\b/i.test(lower) || lower.includes('asado') || lower.includes('granja') || /\bpollo\b/i.test(lower)) {
-      categoria = 'Alimentación & Bebidas';
-      subcategoria = 'Carnicería & Granja';
+      categoria = 'Alimentación';
+      subcategoria = 'Carnicería';
       concepto = 'Carnicería';
       hasExplicitCategory = true;
     } else if (lower.includes('panaderia') || lower.includes('panadería') || lower.includes('facturas') || /\bpan\b/i.test(lower)) {
-      categoria = 'Alimentación & Bebidas';
-      subcategoria = 'Panadería & Facturas';
+      categoria = 'Alimentación';
+      subcategoria = 'Kiosco y Panadería';
       concepto = 'Panadería';
       hasExplicitCategory = true;
     }
     // 9. Alquiler
     else if (lower.includes('alquiler')) {
-      categoria = 'Alquiler';
-      subcategoria = 'Alquiler Mensual';
+      categoria = 'Vivienda';
+      subcategoria = 'Alquiler';
       concepto = 'Alquiler';
       hasExplicitCategory = true;
     }
     // 10. Expensas
     else if (lower.includes('expensa') || lower.includes('expensas')) {
-      categoria = 'Expensas';
-      subcategoria = 'Expensas Ordinarias';
+      categoria = 'Vivienda';
+      subcategoria = 'Expensas';
       concepto = 'Expensas';
       hasExplicitCategory = true;
     }
     // 11. Luz / Electricidad
     else if (lower.includes('edenor') || lower.includes('edesur') || /\b(?:la\s+)?luz\b/i.test(lower) || lower.includes('electricidad')) {
       categoria = 'Servicios';
-      subcategoria = 'Luz / Electricidad (Edenor, Edesur, Provincial)';
+      subcategoria = 'Luz';
       concepto = lower.includes('edenor') ? 'Edenor' : lower.includes('edesur') ? 'Edesur' : 'Luz';
       hasExplicitCategory = true;
     }
@@ -937,7 +936,7 @@ export function parseVoiceExpenseLocally(
       /\b(?:el\s+)?gas(?:\s+natural)?\b/i.test(lower)
     ) {
       categoria = 'Servicios';
-      subcategoria = 'Gas Natural / Garrafa (Metrogas, Naturgy)';
+      subcategoria = 'Gas';
       concepto = lower.includes('metrogas')
         ? 'Metrogas'
         : lower.includes('naturgy')
@@ -952,33 +951,33 @@ export function parseVoiceExpenseLocally(
     // 13. Celular / Telefonía
     else if (lower.includes('celular') || lower.includes('telefonia') || lower.includes('telefonía') || lower.includes('plan celular')) {
       categoria = 'Servicios';
-      subcategoria = 'Telefonía Celular & Planes Móviles (Personal, Claro, Movistar)';
+      subcategoria = 'Celular';
       concepto = 'Celular';
       hasExplicitCategory = true;
     }
     // 14. Internet / Wi-Fi
     else if (lower.includes('fibertel') || lower.includes('wifi') || lower.includes('internet') || lower.includes('telecentro')) {
       categoria = 'Servicios';
-      subcategoria = 'Internet Fibra Óptica & Wi-Fi';
+      subcategoria = 'Internet';
       concepto = 'Internet';
       hasExplicitCategory = true;
     }
     // 15. Agua
     else if (lower.includes('aysa') || /\b(?:el\s+)?agua\b/i.test(lower)) {
       categoria = 'Servicios';
-      subcategoria = 'Agua & Cloacas (AySA, Provincial)';
+      subcategoria = 'Agua';
       concepto = 'AySA / Agua';
       hasExplicitCategory = true;
     }
     // 16. SUBE & Transporte
     else if (lower.includes('sube') || lower.includes('colectivo') || lower.includes('subte') || /\btren\b/i.test(lower)) {
-      categoria = 'Transporte & Movilidad';
-      subcategoria = 'Carga Tarjeta SUBE (Colectivo, Tren, Subte)';
+      categoria = 'Transporte';
+      subcategoria = 'SUBE';
       concepto = 'Carga SUBE';
       hasExplicitCategory = true;
     } else if (lower.includes('uber') || lower.includes('cabify') || lower.includes('didi') || /\btaxi\b/i.test(lower)) {
-      categoria = 'Transporte & Movilidad';
-      subcategoria = 'Taxi / Uber / Cabify / Didi';
+      categoria = 'Transporte';
+      subcategoria = 'Uber / Taxi';
       concepto = lower.includes('cabify') ? 'Cabify' : lower.includes('uber') ? 'Uber' : lower.includes('didi') ? 'Didi' : 'Taxi';
       hasExplicitCategory = true;
     }
@@ -986,7 +985,7 @@ export function parseVoiceExpenseLocally(
 
   // Verify that category exists in user's categoryMap; fallback gracefully
   if (!categoryMap[categoria]) {
-    const firstCat = Object.keys(categoryMap)[0] || 'Alimentación & Bebidas';
+    const firstCat = Object.keys(categoryMap)[0] || 'Alimentación';
     categoria = firstCat;
     subcategoria = categoryMap[firstCat]?.[0] || 'General';
   } else if (!categoryMap[categoria].includes(subcategoria)) {

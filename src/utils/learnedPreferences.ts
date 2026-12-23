@@ -1,4 +1,5 @@
 import { LearnedMerchant, PaymentMethod } from '../types';
+import { resolveCanonicalCategory, resolveCanonicalSubcategory } from '../data/initialData';
 
 const STORAGE_KEY = 'gastoar_learned_merchants';
 
@@ -602,8 +603,8 @@ export function getLearnedPreferences(): LearnedMerchant[] {
           id: 'en-dia',
           keyword: 'en dia',
           merchantName: 'Supermercado Día',
-          categoria: 'Alimentación & Bebidas',
-          subcategoria: 'Supermercado & Hipermercado',
+          categoria: 'Alimentación',
+          subcategoria: 'Supermercado',
           defaultMetodoPago: 'Débito',
           frequency: 15,
           lastUsed: Date.now(),
@@ -614,12 +615,16 @@ export function getLearnedPreferences(): LearnedMerchant[] {
 
       const diaIndex = list.findIndex(p => p.keyword === 'dia');
       if (diaIndex >= 0) {
-        if (list[diaIndex].merchantName !== 'Supermercado Día' || !list[diaIndex].subcategoria.toLowerCase().includes('supermercado')) {
+        if (
+          list[diaIndex].merchantName !== 'Supermercado Día' ||
+          list[diaIndex].categoria !== 'Alimentación' ||
+          !list[diaIndex].subcategoria.toLowerCase().includes('supermercado')
+        ) {
           list[diaIndex] = {
             ...list[diaIndex],
             merchantName: 'Supermercado Día',
-            categoria: 'Alimentación & Bebidas',
-            subcategoria: 'Supermercado & Hipermercado',
+            categoria: 'Alimentación',
+            subcategoria: 'Supermercado',
             frequency: Math.max(list[diaIndex].frequency || 0, 15),
             source: 'manual'
           };
@@ -630,8 +635,8 @@ export function getLearnedPreferences(): LearnedMerchant[] {
           id: 'dia',
           keyword: 'dia',
           merchantName: 'Supermercado Día',
-          categoria: 'Alimentación & Bebidas',
-          subcategoria: 'Supermercado & Hipermercado',
+          categoria: 'Alimentación',
+          subcategoria: 'Supermercado',
           defaultMetodoPago: 'Débito',
           frequency: 15,
           lastUsed: Date.now(),
@@ -645,17 +650,33 @@ export function getLearnedPreferences(): LearnedMerchant[] {
       for (const kw of deliveryKeywords) {
         const itemIdx = list.findIndex(p => p.keyword.toLowerCase().trim() === kw);
         if (itemIdx >= 0) {
-          if (list[itemIdx].categoria !== 'Alimentación & Bebidas' || !list[itemIdx].subcategoria.toLowerCase().includes('delivery')) {
-            list[itemIdx].categoria = 'Alimentación & Bebidas';
-            list[itemIdx].subcategoria = 'Delivery (PedidosYa / Rappi)';
+          if (list[itemIdx].categoria !== 'Alimentación' || list[itemIdx].subcategoria !== 'Delivery') {
+            list[itemIdx].categoria = 'Alimentación';
+            list[itemIdx].subcategoria = 'Delivery';
             needsSave = true;
           }
         }
       }
 
       for (const def of DEFAULT_LEARNED_MERCHANTS) {
-        if (!list.some(p => p.keyword === def.keyword)) {
-          list.push(def);
+        const canonicalDef: LearnedMerchant = {
+          ...def,
+          categoria: resolveCanonicalCategory(def.categoria),
+          subcategoria: resolveCanonicalSubcategory(def.subcategoria, def.categoria, undefined, def.merchantName),
+        };
+        if (!list.some(p => p.keyword === canonicalDef.keyword)) {
+          list.push(canonicalDef);
+          needsSave = true;
+        }
+      }
+
+      // Unify any legacy category/subcategory names in persisted learned rules
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        const canonCat = resolveCanonicalCategory(p.categoria);
+        const canonSub = resolveCanonicalSubcategory(p.subcategoria, canonCat, undefined, p.merchantName);
+        if (canonCat !== p.categoria || canonSub !== p.subcategoria) {
+          list[i] = { ...p, categoria: canonCat, subcategoria: canonSub };
           needsSave = true;
         }
       }
@@ -665,7 +686,14 @@ export function getLearnedPreferences(): LearnedMerchant[] {
       }
       return list;
     }
-    return DEFAULT_LEARNED_MERCHANTS;
+    return DEFAULT_LEARNED_MERCHANTS.map(p => {
+      const canonCat = resolveCanonicalCategory(p.categoria);
+      return {
+        ...p,
+        categoria: canonCat,
+        subcategoria: resolveCanonicalSubcategory(p.subcategoria, canonCat, undefined, p.merchantName),
+      };
+    });
   } catch (err) {
     console.warn('Error reading learned merchants preferences:', err);
     return DEFAULT_LEARNED_MERCHANTS;

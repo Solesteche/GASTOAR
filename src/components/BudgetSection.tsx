@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { Budgets, CategoryColors, CategoryMap, Transaction } from '../types';
 import { formatCurrency } from '../utils/formatters';
-import { isLegacyCategoryAlias, makeSubFavKey, resolveCanonicalCategory, sanitizeBudgetCategories, sortCategoryNames } from '../data/initialData';
+import { isLegacyCategoryAlias, makeSubFavKey, resolveCanonicalCategory, resolveCanonicalSubcategory, sanitizeBudgetCategories, sortCategoryNames } from '../data/initialData';
 import { BudgetComparisonView } from './BudgetComparisonView';
 import { InflationModeSection } from './InflationModeSection';
 import { BudgetInsightsSection } from './budget/BudgetInsightsSection';
@@ -139,8 +139,15 @@ export const BudgetSection: React.FC<BudgetSectionProps> = ({
     expenses.forEach(tx => {
       if (!tx.categoria || !tx.subcategoria) return;
       const cat = resolveCanonicalCategory(tx.categoria, categoryMap);
+      const sub = resolveCanonicalSubcategory(
+        tx.subcategoria,
+        cat,
+        categoryMap,
+        `${tx.concepto || ''} ${tx.descripcion || ''}`
+      );
+      if (!sub) return;
       if (!map[cat]) map[cat] = {};
-      map[cat][tx.subcategoria] = (map[cat][tx.subcategoria] || 0) + (Number(tx.monto) || 0);
+      map[cat][sub] = (map[cat][sub] || 0) + (Number(tx.monto) || 0);
     });
     return map;
   }, [expenses, categoryMap]);

@@ -303,7 +303,7 @@ export function parseReceiptFromOcrText(params: {
   }
 
   // 6. Categorization & learned preferences
-  let categoria = tipoOperacion === 'ingreso' ? 'Ingresos' : (catKeys[0] || 'Alimentación & Bebidas');
+  let categoria = tipoOperacion === 'ingreso' ? 'Ingresos' : (catKeys[0] || 'Alimentación');
   let subcategoria = tipoOperacion === 'ingreso' ? 'Varios' : (safeCatMap[categoria]?.[0] || 'General');
 
   if (tipoOperacion === 'gasto') {
@@ -311,9 +311,9 @@ export function parseReceiptFromOcrText(params: {
     if (/\btuenti\b|\bpersonal\b|\bclaro\b|\bmovistar\b/i.test(matchText) && safeCatMap['Servicios']) {
       categoria = 'Servicios';
       subcategoria = safeCatMap['Servicios'].find((s) => /telefon[ií]a|celular|m[oó]vil/i.test(s)) || safeCatMap['Servicios'][0] || subcategoria;
-    } else if (/\bsupermercado\b|\bd[ií]a\b|\bcoto\b|\bcarrefour\b|\bjumbo\b|\bdisco\b|\bvea\b/i.test(matchText) && safeCatMap['Alimentación & Bebidas']) {
-      categoria = 'Alimentación & Bebidas';
-      subcategoria = safeCatMap['Alimentación & Bebidas'].find((s) => /supermercado/i.test(s)) || safeCatMap['Alimentación & Bebidas'][0] || subcategoria;
+    } else if (/\bsupermercado\b|\bd[ií]a\b|\bcoto\b|\bcarrefour\b|\bjumbo\b|\bdisco\b|\bvea\b/i.test(matchText) && safeCatMap['Alimentación']) {
+      categoria = 'Alimentación';
+      subcategoria = safeCatMap['Alimentación'].find((s) => /supermercado/i.test(s)) || safeCatMap['Alimentación'][0] || subcategoria;
     } else if (/\bvep\b|\bmonotributo\b|\bafip\b|\barca\b|\bimpuesto/i.test(matchText)) {
       if (safeCatMap['Impuestos']) {
         categoria = 'Impuestos';
@@ -322,12 +322,12 @@ export function parseReceiptFromOcrText(params: {
         categoria = 'Servicios';
         subcategoria = safeCatMap['Servicios'].find((s) => /impuesto|monotributo|afip|arca|vep|abl|arba/i.test(s)) || safeCatMap['Servicios'][0] || subcategoria;
       }
-    } else if (/\bfarmacia\b|\bfarmacity\b|\bosde\b|\bswiss\b/i.test(matchText) && safeCatMap['Salud']) {
-      categoria = 'Salud';
-      subcategoria = safeCatMap['Salud'][0] || subcategoria;
-    } else if (/\bypf\b|\bshell\b|\baxion\b|\bsube\b|\buber\b|\bcabify\b/i.test(matchText) && safeCatMap['Transporte & Movilidad']) {
-      categoria = 'Transporte & Movilidad';
-      subcategoria = safeCatMap['Transporte & Movilidad'][0] || subcategoria;
+    } else if (/\bfarmacia\b|\bfarmacity\b|\bosde\b|\bswiss\b/i.test(matchText) && safeCatMap['Salud y Bienestar']) {
+      categoria = 'Salud y Bienestar';
+      subcategoria = safeCatMap['Salud y Bienestar'].find((s) => /farmacia|prepaga/i.test(s)) || safeCatMap['Salud y Bienestar'][0] || subcategoria;
+    } else if (/\bypf\b|\bshell\b|\baxion\b|\bsube\b|\buber\b|\bcabify\b/i.test(matchText) && safeCatMap['Transporte']) {
+      categoria = 'Transporte';
+      subcategoria = safeCatMap['Transporte'][0] || subcategoria;
     }
 
     if (Array.isArray(learnedPreferences)) {

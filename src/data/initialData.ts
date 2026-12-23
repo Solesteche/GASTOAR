@@ -9,7 +9,7 @@ export const DEFAULT_COUPLE_PROFILE: CoupleProfile = {
   defaultSplit: '50_50',
 };
 
-export const CATEGORY_CATALOG_VERSION = 3;
+export const CATEGORY_CATALOG_VERSION = 4;
 
 export const makeSubFavKey = (category: string, subcategory: string): string =>
   `${category}::${subcategory}`;
@@ -127,6 +127,148 @@ export const LEGACY_CATEGORY_TO_NEW: Record<string, string> = {
   "Mascotas": "Otros",
 };
 
+export const LEGACY_SUBCATEGORY_TO_NEW: Record<string, string> = {
+  // Alimentación
+  "Supermercado & Hipermercado": "Supermercado",
+  "Supermercado y Hipermercado": "Supermercado",
+  "Supermercado e Hipermercado": "Supermercado",
+  "Carnicería & Granja": "Carnicería",
+  "Carnicería y Granja": "Carnicería",
+  "Verdulería & Frutería": "Verdulería",
+  "Verdulería y Frutería": "Verdulería",
+  "Panadería & Facturas": "Kiosco y Panadería",
+  "Panadería y Facturas": "Kiosco y Panadería",
+  "Kiosco & Almacén de barrio": "Kiosco y Panadería",
+  "Kiosco y Almacén de barrio": "Kiosco y Panadería",
+  "Kiosco & Almacén": "Kiosco y Panadería",
+  "Kiosco y Almacén": "Kiosco y Panadería",
+  "Almacén": "Kiosco y Panadería",
+  "Kiosco": "Kiosco y Panadería",
+  "Panadería": "Kiosco y Panadería",
+  "Delivery (PedidosYa / Rappi)": "Delivery",
+  "PedidosYa / Rappi": "Delivery",
+  "Restaurantes, Bares & Cafeterías": "Salidas y Café",
+  "Restaurantes, Bares y Cafeterías": "Salidas y Café",
+  "Restaurantes y Café": "Salidas y Café",
+  "Heladerías & Postres": "Salidas y Café",
+  "Heladerías y Postres": "Salidas y Café",
+  // Vivienda
+  "Alquiler Mensual": "Alquiler",
+  "Ajuste ICL / IPC": "Alquiler",
+  "Depósito / Renovación de Contrato": "Alquiler",
+  "Cochera Alquiler": "Cochera",
+  "Expensas Cochera": "Cochera",
+  "Expensas Ordinarias": "Expensas",
+  "Expensas Extraordinarias": "Expensas",
+  "Artículos de Limpieza del Hogar": "Mantenimiento y Limpieza",
+  "Mantenimiento, Ferretería & Reparaciones": "Mantenimiento y Limpieza",
+  "Mantenimiento, Ferretería y Reparaciones": "Mantenimiento y Limpieza",
+  "Seguridad, Alarma & Monitoreo": "Mantenimiento y Limpieza",
+  "Seguridad, Alarma y Monitoreo": "Mantenimiento y Limpieza",
+  // Servicios
+  "Luz / Electricidad (Edenor, Edesur, Provincial)": "Luz",
+  "Luz (Edenor / Edesur / Provincial)": "Luz",
+  "Luz / Electricidad": "Luz",
+  "Gas Natural / Garrafa (Metrogas, Naturgy)": "Gas",
+  "Gas Natural (Metrogas / Naturgy)": "Gas",
+  "Gas Natural": "Gas",
+  "Agua & Cloacas (AySA, Provincial)": "Agua",
+  "Agua y Cloacas (AySA, Provincial)": "Agua",
+  "Agua & Cloacas": "Agua",
+  "Internet Fibra Óptica & Wi-Fi": "Internet",
+  "Internet Fibra Óptica y Wi-Fi": "Internet",
+  "Internet Wi-Fi, Fibra & Cable": "Internet",
+  "Internet Wi-Fi, Fibra y Cable": "Internet",
+  "Internet Fibra & TV": "Internet",
+  "Telefonía Celular & Planes Móviles (Personal, Claro, Movistar)": "Celular",
+  "Telefonía Celular y Planes Móviles (Personal, Claro, Movistar)": "Celular",
+  "Telefonía Celular": "Celular",
+  "Streaming & TV por Cable": "Streaming y Apps",
+  "Streaming y TV por Cable": "Streaming y Apps",
+  "Streaming": "Streaming y Apps",
+  "Netflix": "Streaming y Apps",
+  "Spotify": "Streaming y Apps",
+  "YouTube Premium": "Streaming y Apps",
+  "Disney+ / Star+": "Streaming y Apps",
+  "Amazon Prime Video": "Streaming y Apps",
+  "Max (HBO Max)": "Streaming y Apps",
+  "Apple TV+ / iCloud": "Streaming y Apps",
+  "ChatGPT Plus / OpenAI": "Streaming y Apps",
+  "Paramount+": "Streaming y Apps",
+  "Crunchyroll": "Streaming y Apps",
+  "Mercado Libre (Meli+)": "Streaming y Apps",
+  "PlayStation Plus / Xbox Game Pass": "Streaming y Apps",
+  "Google One / Drive": "Streaming y Apps",
+  "Otras plataformas digitales": "Streaming y Apps",
+  // Transporte
+  "Carga Tarjeta SUBE (Colectivo, Tren, Subte)": "SUBE",
+  "Carga SUBE": "SUBE",
+  "Combustible (Nafta / GNC)": "Combustible",
+  "Taxi / Uber / Cabify / Didi": "Uber / Taxi",
+  "Seguro del Auto / Moto": "Auto (Seguro, Patente, Service)",
+  "Patente & VTV": "Auto (Seguro, Patente, Service)",
+  "Patente y VTV": "Auto (Seguro, Patente, Service)",
+  "Mecánico, Repuestos, Gomera & Lavadero": "Auto (Seguro, Patente, Service)",
+  "Mecánico, Repuestos, Gomera y Lavadero": "Auto (Seguro, Patente, Service)",
+  "Peajes & TelePase": "Auto (Seguro, Patente, Service)",
+  "Peajes y TelePase": "Auto (Seguro, Patente, Service)",
+  // Salud y Bienestar
+  "Prepaga / Obra Social (OSDE, Swiss Medical, Galeno)": "Prepaga",
+  "Prepaga / Obra Social": "Prepaga",
+  "Farmacia & Medicamentos": "Farmacia",
+  "Farmacia y Medicamentos": "Farmacia",
+  "Peluquería, Barbería & Estética": "Peluquería y Estética",
+  "Peluquería, Barbería y Estética": "Peluquería y Estética",
+  "Peluquería & Estética": "Peluquería y Estética",
+  "Gimnasio, Club, Pádel & Deportes": "Gimnasio",
+  "Gimnasio, Club, Pádel y Deportes": "Gimnasio",
+  // Ocio
+  "Salidas, Cine & Teatro": "Salidas y Cine",
+  "Salidas, Cine y Teatro": "Salidas y Cine",
+  "Recitales, Boliches & Fiestas": "Salidas y Cine",
+  "Recitales, Boliches y Fiestas": "Salidas y Cine",
+  "Videojuegos & Entretenimiento Digital": "Videojuegos",
+  "Videojuegos y Entretenimiento Digital": "Videojuegos",
+  // Compras
+  "Ropa Urbana & Casual": "Ropa y Calzado",
+  "Ropa Urbana y Casual": "Ropa y Calzado",
+  "Calzado, Zapatillas & Borcegos": "Ropa y Calzado",
+  "Calzado, Zapatillas y Borcegos": "Ropa y Calzado",
+  "Ropa Deportiva": "Ropa y Calzado",
+  "Ropa Formal & de Trabajo": "Ropa y Calzado",
+  "Ropa Formal y de Trabajo": "Ropa y Calzado",
+  "Accesorios, Carteras & Mochilas": "Ropa y Calzado",
+  "Accesorios, Carteras y Mochilas": "Ropa y Calzado",
+  "Celulares, Computación & Accesorios": "Tecnología",
+  "Celulares, Computación y Accesorios": "Tecnología",
+  "Electrodomésticos para el Hogar": "Hogar y Bazar",
+  "Muebles & Decoración": "Hogar y Bazar",
+  "Muebles y Decoración": "Hogar y Bazar",
+  "Bazar, Vajilla & Cocina": "Hogar y Bazar",
+  "Bazar, Vajilla y Cocina": "Hogar y Bazar",
+  // Otros (legacy Educación y Mascotas unified cleanly)
+  "Cuotas Colegio / Jardín": "Educación",
+  "Universidad & Terciario": "Educación",
+  "Universidad y Terciario": "Educación",
+  "Cursos, Talleres & Idiomas": "Educación",
+  "Cursos, Talleres y Idiomas": "Educación",
+  "Libros, Manuales & Fotocopias": "Educación",
+  "Libros, Manuales y Fotocopias": "Educación",
+  "Útiles Escolares & Librería": "Educación",
+  "Útiles Escolares y Librería": "Educación",
+  "Alimento Balanceado": "Mascotas",
+  "Veterinario, Vacunas & Pipetas": "Mascotas",
+  "Veterinario, Vacunas y Pipetas": "Mascotas",
+  "Veterinaria & Medicamentos": "Mascotas",
+  "Veterinaria y Medicamentos": "Mascotas",
+  "Medicación & Estudios Mascota": "Mascotas",
+  "Medicación y Estudios Mascota": "Mascotas",
+  "Pet Shop, Juguetes & Accesorios": "Mascotas",
+  "Pet Shop, Juguetes y Accesorios": "Mascotas",
+  "Peluquería Canina & Paseador": "Mascotas",
+  "Peluquería Canina y Paseador": "Mascotas",
+};
+
 const normalizeCategoryKey = (value: string): string =>
   (value || '')
     .toLowerCase()
@@ -176,6 +318,77 @@ export function resolveCanonicalCategory(
   }
 
   if (mapped) return mapped;
+
+  return raw;
+}
+
+const NORMALIZED_LEGACY_SUB_TO_NEW: Record<string, string> = Object.entries(
+  LEGACY_SUBCATEGORY_TO_NEW
+).reduce<Record<string, string>>((acc, [legacy, target]) => {
+  acc[normalizeCategoryKey(legacy)] = target;
+  return acc;
+}, {});
+
+const isCombinedVerduleriaCarniceria = (subName: string): boolean => {
+  const norm = normalizeCategoryKey(subName);
+  return norm === 'verduleria y carniceria' || norm === 'carniceria y verduleria';
+};
+
+/**
+ * Resolves a subcategory name to its canonical current name (case-, accent-, and
+ * "&"/"y"-insensitive). Splits combined "Verdulería y Carnicería" when txHint is clear,
+ * maps known legacy v1/v2 default subcategories to canonical names, and leaves
+ * genuinely custom user subcategories untouched.
+ */
+export function resolveCanonicalSubcategory(
+  subcategory: string,
+  category?: string,
+  categoryMap?: CategoryMap,
+  txHint?: string
+): string {
+  const raw = (subcategory || '').trim();
+  if (!raw) return '';
+
+  const norm = normalizeCategoryKey(raw);
+
+  // Split combined Verdulería y Carnicería when a hint makes the merchant clear
+  if (isCombinedVerduleriaCarniceria(raw) && txHint) {
+    const hint = txHint
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    if (/\b(carnic|carne|asado|pollo|granja|vacio|bife|milanesa|chorizo|cerdo|achura|peceto|nalga|entrana|matambre)/.test(hint)) {
+      return 'Carnicería';
+    }
+    if (/\b(verdul|frut|verdura|papa|tomate|cebolla|lechuga|palta|banana|manzana|naranja|limon|zanahoria)/.test(hint)) {
+      return 'Verdulería';
+    }
+  }
+
+  // Contextual mapping for Estacionamiento & Cocheras
+  const canonicalCat = category ? resolveCanonicalCategory(category, categoryMap) : '';
+  if (norm === 'estacionamiento y cocheras' || norm === 'estacionamiento y cochera' || norm === 'estacionamiento') {
+    if (canonicalCat === 'Vivienda') return 'Cochera';
+    return 'Auto (Seguro, Patente, Service)';
+  }
+
+  // Direct legacy alias lookup
+  const mapped = NORMALIZED_LEGACY_SUB_TO_NEW[norm];
+  if (mapped) return mapped;
+
+  // Match exact normalized spelling inside target categoryMap bucket if available
+  if (categoryMap && canonicalCat && Array.isArray(categoryMap[canonicalCat])) {
+    const match = categoryMap[canonicalCat].find(
+      (s) => typeof s === 'string' && normalizeCategoryKey(s) === norm
+    );
+    if (match) return match;
+  }
+
+  // Match exact normalized spelling across DEFAULT_CATEGORY_MAP canonical names
+  for (const subs of Object.values(DEFAULT_CATEGORY_MAP)) {
+    const match = subs.find((s) => normalizeCategoryKey(s) === norm);
+    if (match) return match;
+  }
 
   return raw;
 }
@@ -349,15 +562,10 @@ export function computeEffectiveCategoryBudgets(
   return result;
 }
 
-const isCombinedVerduleriaCarniceria = (subName: string): boolean => {
-  const norm = normalizeCategoryKey(subName);
-  return norm === 'verduleria y carniceria' || norm === 'carniceria y verduleria';
-};
-
 /**
  * Migrates a legacy 13-category map to the simplified 8-category base catalog,
- * splits combined "Verdulería y Carnicería" into separate subcategories,
- * preserves any user-created custom categories, deduplicates budgets,
+ * unifies legacy subcategory names, splits combined "Verdulería y Carnicería",
+ * preserves any user-created custom categories & subcategories, deduplicates budgets,
  * and normalizes key order deterministically.
  */
 export function migrateLegacyCategoryData(
@@ -367,7 +575,7 @@ export function migrateLegacyCategoryData(
   const keys = Object.keys(currentMap || {});
   const hasLegacyMap = keys.some((k) => isLegacyCategoryAlias(k));
 
-  let didSplitSub = false;
+  let didUnifySub = false;
   const workingMap: CategoryMap = {};
 
   if (hasLegacyMap) {
@@ -388,27 +596,59 @@ export function migrateLegacyCategoryData(
     });
   }
 
-  // Split "Verdulería y Carnicería" into two separate subcategories inside any category containing it
+  // Split "Verdulería y Carnicería", unify legacy subcategory aliases, and deduplicate
+  // while keeping canonical DEFAULT_CATEGORY_MAP order first.
   Object.keys(workingMap).forEach((cat) => {
     const subs = workingMap[cat];
     if (!Array.isArray(subs)) return;
-    if (!subs.some(isCombinedVerduleriaCarniceria)) return;
 
-    didSplitSub = true;
     const expanded: string[] = [];
-    subs.forEach((sub) => {
-      if (isCombinedVerduleriaCarniceria(sub)) {
-        if (!expanded.some((s) => normalizeCategoryKey(s) === 'verduleria')) {
-          expanded.push('Verdulería');
-        }
-        if (!expanded.some((s) => normalizeCategoryKey(s) === 'carniceria')) {
-          expanded.push('Carnicería');
-        }
-      } else {
-        expanded.push(sub);
+    const seenNorm = new Set<string>();
+    const addUnique = (name: string) => {
+      const trimmed = (name || '').trim();
+      if (!trimmed) return;
+      const n = normalizeCategoryKey(trimmed);
+      if (seenNorm.has(n)) {
+        didUnifySub = true;
+        return;
       }
+      seenNorm.add(n);
+      expanded.push(trimmed);
+    };
+
+    subs.forEach((sub) => {
+      if (typeof sub !== 'string') return;
+      if (isCombinedVerduleriaCarniceria(sub)) {
+        didUnifySub = true;
+        addUnique('Verdulería');
+        addUnique('Carnicería');
+        return;
+      }
+      const canonicalSub = resolveCanonicalSubcategory(sub, cat);
+      if (canonicalSub !== sub) {
+        didUnifySub = true;
+      }
+      addUnique(canonicalSub);
     });
-    workingMap[cat] = Array.from(new Set(expanded));
+
+    const canonicalOrder = DEFAULT_CATEGORY_MAP[cat];
+    if (canonicalOrder) {
+      const orderIdx = new Map<string, number>();
+      canonicalOrder.forEach((name, idx) => orderIdx.set(normalizeCategoryKey(name), idx));
+      expanded.sort((a, b) => {
+        const na = normalizeCategoryKey(a);
+        const nb = normalizeCategoryKey(b);
+        const ia = orderIdx.has(na) ? orderIdx.get(na)! : 1000;
+        const ib = orderIdx.has(nb) ? orderIdx.get(nb)! : 1000;
+        if (ia !== ib) return ia - ib;
+        return 0;
+      });
+    }
+
+    if (expanded.length !== subs.length || expanded.some((s, i) => s !== subs[i])) {
+      didUnifySub = true;
+    }
+    workingMap[cat] = expanded;
   });
 
   // Always return map keys in deterministic order so lists don't jump after sync
@@ -419,19 +659,29 @@ export function migrateLegacyCategoryData(
 
   let nextBudgets = currentBudgets;
   let didCleanBudgets = false;
-  let didSplitSubBudget = false;
+  let didUnifySubBudget = false;
   if (currentBudgets) {
-    const nextSubs: Record<string, number> = { ...(currentBudgets.subcategories || {}) };
-    Object.keys(nextSubs).forEach((subKey) => {
+    const rawSubs: Record<string, number> = { ...(currentBudgets.subcategories || {}) };
+    const nextSubs: Record<string, number> = {};
+
+    Object.entries(rawSubs).forEach(([subKey, rawVal]) => {
+      const val = Number(rawVal) || 0;
       if (isCombinedVerduleriaCarniceria(subKey)) {
-        const val = Number(nextSubs[subKey]) || 0;
         if (val > 0) {
           const half = Math.round(val / 2);
           if (!(Number(nextSubs['Verdulería']) > 0)) nextSubs['Verdulería'] = half;
           if (!(Number(nextSubs['Carnicería']) > 0)) nextSubs['Carnicería'] = val - half;
         }
-        delete nextSubs[subKey];
-        didSplitSubBudget = true;
+        didUnifySubBudget = true;
+        return;
+      }
+
+      const canonicalSub = resolveCanonicalSubcategory(subKey, undefined, nextMap);
+      if (canonicalSub !== subKey) {
+        didUnifySubBudget = true;
+      }
+      if (!(canonicalSub in nextSubs) || val > (Number(nextSubs[canonicalSub]) || 0)) {
+        nextSubs[canonicalSub] = val;
       }
     });
 
@@ -441,7 +691,7 @@ export function migrateLegacyCategoryData(
       nextMap
     );
     didCleanBudgets = sanitized.didClean;
-    if (didCleanBudgets || hasLegacyMap || didSplitSubBudget) {
+    if (didCleanBudgets || hasLegacyMap || didUnifySubBudget) {
       nextBudgets = {
         ...currentBudgets,
         categories: sanitized.categories,
@@ -451,7 +701,7 @@ export function migrateLegacyCategoryData(
     }
   }
 
-  const didMigrate = hasLegacyMap || didSplitSub || didCleanBudgets || didSplitSubBudget;
+  const didMigrate = hasLegacyMap || didUnifySub || didCleanBudgets || didUnifySubBudget;
   return { categoryMap: nextMap, budgets: nextBudgets, didMigrate };
 }
 
@@ -493,15 +743,11 @@ export function migrateTransactionsCategories(
       }
     }
 
-    if (rawSubTrim && isCombinedVerduleriaCarniceria(rawSubTrim)) {
-      const hint = `${tx.concepto || ''} ${tx.descripcion || ''}`
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '');
-      if (/\b(carnic|carne|asado|pollo|granja|vacio|bife|milanesa|chorizo|cerdo|achura|peceto|nalga|entrana|matambre)/.test(hint)) {
-        nextSub = 'Carnicería';
-      } else if (/\b(verdul|frut|verdura|papa|tomate|cebolla|lechuga|palta|banana|manzana|naranja|limon|zanahoria)/.test(hint)) {
-        nextSub = 'Verdulería';
+    if (rawSubTrim) {
+      const hint = `${tx.concepto || ''} ${tx.descripcion || ''}`;
+      const unifiedSub = resolveCanonicalSubcategory(nextSub || rawSubTrim, canonicalCat, categoryMap, hint);
+      if (unifiedSub && unifiedSub !== nextSub) {
+        nextSub = unifiedSub;
       }
     }
 

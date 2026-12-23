@@ -136,6 +136,108 @@ const SERVER_LEGACY_CATEGORY_TO_NEW: Record<string, string> = {
   "mascotas": "Otros",
 };
 
+const SERVER_LEGACY_SUBCATEGORY_TO_NEW: Record<string, string> = {
+  // Alimentación
+  "supermercado y hipermercado": "Supermercado",
+  "supermercado e hipermercado": "Supermercado",
+  "carniceria y granja": "Carnicería",
+  "verduleria y fruteria": "Verdulería",
+  "panaderia y facturas": "Kiosco y Panadería",
+  "kiosco y almacen de barrio": "Kiosco y Panadería",
+  "kiosco y almacen": "Kiosco y Panadería",
+  "almacen": "Kiosco y Panadería",
+  "kiosco": "Kiosco y Panadería",
+  "panaderia": "Kiosco y Panadería",
+  "delivery (pedidosya / rappi)": "Delivery",
+  "pedidosya / rappi": "Delivery",
+  "restaurantes, bares y cafeterias": "Salidas y Café",
+  "restaurantes y cafe": "Salidas y Café",
+  "heladerias y postres": "Salidas y Café",
+  // Vivienda
+  "alquiler mensual": "Alquiler",
+  "ajuste icl / ipc": "Alquiler",
+  "deposito / renovacion de contrato": "Alquiler",
+  "cochera alquiler": "Cochera",
+  "expensas cochera": "Cochera",
+  "expensas ordinarias": "Expensas",
+  "expensas extraordinarias": "Expensas",
+  "articulos de limpieza del hogar": "Mantenimiento y Limpieza",
+  "mantenimiento, ferreteria y reparaciones": "Mantenimiento y Limpieza",
+  "seguridad, alarma y monitoreo": "Mantenimiento y Limpieza",
+  // Servicios
+  "luz / electricidad (edenor, edesur, provincial)": "Luz",
+  "luz (edenor / edesur / provincial)": "Luz",
+  "luz / electricidad": "Luz",
+  "gas natural / garrafa (metrogas, naturgy)": "Gas",
+  "gas natural (metrogas / naturgy)": "Gas",
+  "gas natural": "Gas",
+  "agua y cloacas (aysa, provincial)": "Agua",
+  "agua y cloacas": "Agua",
+  "internet fibra optica y wi-fi": "Internet",
+  "internet wi-fi, fibra y cable": "Internet",
+  "internet fibra y tv": "Internet",
+  "telefonia celular y planes moviles (personal, claro, movistar)": "Celular",
+  "telefonia celular": "Celular",
+  "streaming y tv por cable": "Streaming y Apps",
+  "streaming": "Streaming y Apps",
+  "netflix": "Streaming y Apps",
+  "spotify": "Streaming y Apps",
+  "youtube premium": "Streaming y Apps",
+  "disney+ / star+": "Streaming y Apps",
+  "amazon prime video": "Streaming y Apps",
+  "max (hbo max)": "Streaming y Apps",
+  "apple tv+ / icloud": "Streaming y Apps",
+  "chatgpt plus / openai": "Streaming y Apps",
+  "paramount+": "Streaming y Apps",
+  "crunchyroll": "Streaming y Apps",
+  "mercado libre (meli+)": "Streaming y Apps",
+  "playstation plus / xbox game pass": "Streaming y Apps",
+  "google one / drive": "Streaming y Apps",
+  "otras plataformas digitales": "Streaming y Apps",
+  // Transporte
+  "carga tarjeta sube (colectivo, tren, subte)": "SUBE",
+  "carga sube": "SUBE",
+  "combustible (nafta / gnc)": "Combustible",
+  "taxi / uber / cabify / didi": "Uber / Taxi",
+  "seguro del auto / moto": "Auto (Seguro, Patente, Service)",
+  "patente y vtv": "Auto (Seguro, Patente, Service)",
+  "mecanico, repuestos, gomera y lavadero": "Auto (Seguro, Patente, Service)",
+  "peajes y telepase": "Auto (Seguro, Patente, Service)",
+  // Salud y Bienestar
+  "prepaga / obra social (osde, swiss medical, galeno)": "Prepaga",
+  "prepaga / obra social": "Prepaga",
+  "farmacia y medicamentos": "Farmacia",
+  "peluqueria, barberia y estetica": "Peluquería y Estética",
+  "peluqueria y estetica": "Peluquería y Estética",
+  "gimnasio, club, padel y deportes": "Gimnasio",
+  // Ocio
+  "salidas, cine y teatro": "Salidas y Cine",
+  "recitales, boliches y fiestas": "Salidas y Cine",
+  "videojuegos y entretenimiento digital": "Videojuegos",
+  // Compras
+  "ropa urbana y casual": "Ropa y Calzado",
+  "calzado, zapatillas y borcegos": "Ropa y Calzado",
+  "ropa deportiva": "Ropa y Calzado",
+  "ropa formal y de trabajo": "Ropa y Calzado",
+  "accesorios, carteras y mochilas": "Ropa y Calzado",
+  "celulares, computacion y accesorios": "Tecnología",
+  "electrodomesticos para el hogar": "Hogar y Bazar",
+  "muebles y decoracion": "Hogar y Bazar",
+  "bazar, vajilla y cocina": "Hogar y Bazar",
+  // Otros
+  "cuotas colegio / jardin": "Educación",
+  "universidad y terciario": "Educación",
+  "cursos, talleres e idiomas": "Educación",
+  "libros, manuales y fotocopias": "Educación",
+  "utiles escolares y libreria": "Educación",
+  "alimento balanceado": "Mascotas",
+  "veterinario, vacunas y pipetas": "Mascotas",
+  "veterinaria y medicamentos": "Mascotas",
+  "medicacion y estudios mascota": "Mascotas",
+  "pet shop, juguetes y accesorios": "Mascotas",
+  "peluqueria canina y paseador": "Mascotas",
+};
+
 function normalizeServerCatKey(value: string): string {
   return (value || "")
     .toLowerCase()
@@ -167,7 +269,7 @@ function normalizeServerTransactionCategories(transactions: any[]): { transactio
       }
     }
 
-    const normSub = normalizeServerCatKey(rawSubTrim);
+    const normSub = normalizeServerCatKey(String(nextSub || rawSubTrim));
     if (normSub === "verduleria y carniceria" || normSub === "carniceria y verduleria") {
       const hint = `${tx.concepto || ""} ${tx.descripcion || ""}`
         .toLowerCase()
@@ -178,6 +280,10 @@ function normalizeServerTransactionCategories(transactions: any[]): { transactio
       } else if (/\b(verdul|frut|verdura|papa|tomate|cebolla|lechuga|palta|banana|manzana|naranja|limon|zanahoria)/.test(hint)) {
         nextSub = "Verdulería";
       }
+    } else if (normSub === "estacionamiento y cocheras" || normSub === "estacionamiento y cochera" || normSub === "estacionamiento") {
+      nextSub = nextCat === "Vivienda" ? "Cochera" : "Auto (Seguro, Patente, Service)";
+    } else if (normSub && SERVER_LEGACY_SUBCATEGORY_TO_NEW[normSub]) {
+      nextSub = SERVER_LEGACY_SUBCATEGORY_TO_NEW[normSub];
     }
 
     if (nextCat !== tx.categoria || nextSub !== tx.subcategoria) {
@@ -2122,30 +2228,31 @@ TAXONOMÍA Y PREFERENCIAS CLAVE DE VOZ EN ARGENTINA:
 - Acción: gasté · pagué · compré · transferí · saqué · me salió · compramos (si dice "compramos" o "gastamos", tipoGasto: "pareja", division: "50_50")
 - Personas: yo · mi pareja · mi marido · mi mujer · él · ella · [nombre del miembro] -> asignar pagadoPor
 - Categorías/comercios:
-  * "el súper", "supermercado", "coto", "carrefour", "dia", "en dia", "día" -> Categoría: "Alimentación & Bebidas", Subcategoría: "Supermercado & Hipermercado"
-  * "farmacia", "farmacity", "remedios", "médico", "prepaga" -> Categoría: "Salud", Subcategoría: "Farmacia & Medicamentos"
-  * "peluquería", "barbería", "gimnasio", "estética", "pádel", "manicura", "spa" -> Categoría: "Cuidado Personal"
-  * "nafta", "estación de servicio", "ypf", "shell", "axion" -> Categoría: "Transporte & Movilidad", Subcategoría: "Combustible (Nafta / GNC)"
-  * "almacén", "kiosco" -> Categoría: "Alimentación & Bebidas", Subcategoría: "Kiosco & Almacén de barrio"
-  * "verdulería", "frutería" -> Categoría: "Alimentación & Bebidas", Subcategoría: "Verdulería & Frutería"
-  * "restaurante", "bar", "café" -> Categoría: "Alimentación & Bebidas", Subcategoría: "Restaurantes, Bares & Cafeterías"
-  * "delivery", "pedidosya", "pedidos ya", "rappi", "helado", "heladeria", "heladería", "pizzeria", "pizzería", "pizza", "empanadas", "sushi" -> Categoría: "Alimentación & Bebidas", Subcategoría: "Delivery (PedidosYa / Rappi)"
-  * "alquiler" -> Categoría: "Alquiler", Subcategoría: "Alquiler Mensual"
-  * "expensas" -> Categoría: "Expensas", Subcategoría: "Expensas Ordinarias"
-  * "luz", "edenor", "edesur" -> Categoría: "Servicios", Subcategoría: "Luz / Electricidad (Edenor, Edesur, Provincial)"
-  * "gas", "metrogas", "naturgy" -> Categoría: "Servicios", Subcategoría: "Gas Natural / Garrafa (Metrogas, Naturgy)"
-  * "internet", "fibertel", "wifi" -> Categoría: "Servicios", Subcategoría: "Internet Fibra Óptica & Wi-Fi"
-  * "celular", "planes móviles", "personal", "claro", "movistar" -> Categoría: "Servicios", Subcategoría: "Telefonía Celular & Planes Móviles (Personal, Claro, Movistar)"
+  * "el súper", "supermercado", "coto", "carrefour", "dia", "en dia", "día" -> Categoría: "Alimentación", Subcategoría: "Supermercado"
+  * "farmacia", "farmacity", "remedios", "médico", "prepaga" -> Categoría: "Salud y Bienestar", Subcategoría: "Farmacia" (o "Prepaga"/"Médicos")
+  * "peluquería", "barbería", "gimnasio", "estética", "pádel", "manicura", "spa" -> Categoría: "Salud y Bienestar", Subcategoría: "Peluquería y Estética" (o "Gimnasio")
+  * "nafta", "estación de servicio", "ypf", "shell", "axion" -> Categoría: "Transporte", Subcategoría: "Combustible"
+  * "almacén", "kiosco", "panadería" -> Categoría: "Alimentación", Subcategoría: "Kiosco y Panadería"
+  * "verdulería", "frutería" -> Categoría: "Alimentación", Subcategoría: "Verdulería"
+  * "carnicería", "granja", "pollería" -> Categoría: "Alimentación", Subcategoría: "Carnicería"
+  * "restaurante", "bar", "café" -> Categoría: "Alimentación", Subcategoría: "Salidas y Café"
+  * "delivery", "pedidosya", "pedidos ya", "rappi", "helado", "heladeria", "heladería", "pizzeria", "pizzería", "pizza", "empanadas", "sushi" -> Categoría: "Alimentación", Subcategoría: "Delivery"
+  * "alquiler" -> Categoría: "Vivienda", Subcategoría: "Alquiler"
+  * "expensas" -> Categoría: "Vivienda", Subcategoría: "Expensas"
+  * "luz", "edenor", "edesur" -> Categoría: "Servicios", Subcategoría: "Luz"
+  * "gas", "metrogas", "naturgy" -> Categoría: "Servicios", Subcategoría: "Gas"
+  * "internet", "fibertel", "wifi" -> Categoría: "Servicios", Subcategoría: "Internet"
+  * "celular", "planes móviles", "personal", "claro", "movistar" -> Categoría: "Servicios", Subcategoría: "Celular"
 
 Ejemplos de frases:
-- "gasté 50000 en dia" / "gaste 50000 en dia" / "50000 en dia" -> tipoOperacion: "gasto", monto: 50000, concepto: "Supermercado Día", categoria: "Alimentación & Bebidas", subcategoria: "Supermercado & Hipermercado" (NUNCA asignar a Servicios!).
-- "gasté 50000 en coto" -> tipoOperacion: "gasto", monto: 50000, concepto: "Coto", categoria: "Alimentación & Bebidas", subcategoria: "Supermercado & Hipermercado"
-- "50000 en farmacia con la visa" -> tipoOperacion: "gasto", monto: 50000, metodoPago: "Crédito", tarjetaNombre: "Visa", categoria: "Salud", subcategoria: "Farmacia & Medicamentos"
-- "50 en farmacia" -> tipoOperacion: "gasto", monto: 50000, concepto: "Farmacia", categoria: "Salud", subcategoria: "Farmacia & Medicamentos"
-- "16000 en peluqueria" -> tipoOperacion: "gasto", monto: 16000, concepto: "Peluquería", categoria: "Cuidado Personal"
-- "la shell 25000" -> tipoOperacion: "gasto", monto: 25000, concepto: "Shell", categoria: "Transporte & Movilidad", subcategoria: "Combustible (Nafta / GNC)"
-- "compré 11000 en verdulería" -> tipoOperacion: "gasto", monto: 11000, concepto: "Verdulería", categoria: "Alimentación & Bebidas", subcategoria: "Verdulería & Frutería"
-- "11 en verdulería" -> tipoOperacion: "gasto", monto: 11000, concepto: "Verdulería", categoria: "Alimentación & Bebidas", subcategoria: "Verdulería & Frutería"
+- "gasté 50000 en dia" / "gaste 50000 en dia" / "50000 en dia" -> tipoOperacion: "gasto", monto: 50000, concepto: "Supermercado Día", categoria: "Alimentación", subcategoria: "Supermercado" (NUNCA asignar a Servicios!).
+- "gasté 50000 en coto" -> tipoOperacion: "gasto", monto: 50000, concepto: "Coto", categoria: "Alimentación", subcategoria: "Supermercado"
+- "50000 en farmacia con la visa" -> tipoOperacion: "gasto", monto: 50000, metodoPago: "Crédito", tarjetaNombre: "Visa", categoria: "Salud y Bienestar", subcategoria: "Farmacia"
+- "50 en farmacia" -> tipoOperacion: "gasto", monto: 50000, concepto: "Farmacia", categoria: "Salud y Bienestar", subcategoria: "Farmacia"
+- "16000 en peluqueria" -> tipoOperacion: "gasto", monto: 16000, concepto: "Peluquería", categoria: "Salud y Bienestar", subcategoria: "Peluquería y Estética"
+- "la shell 25000" -> tipoOperacion: "gasto", monto: 25000, concepto: "Shell", categoria: "Transporte", subcategoria: "Combustible"
+- "compré 11000 en verdulería" -> tipoOperacion: "gasto", monto: 11000, concepto: "Verdulería", categoria: "Alimentación", subcategoria: "Verdulería"
+- "11 en verdulería" -> tipoOperacion: "gasto", monto: 11000, concepto: "Verdulería", categoria: "Alimentación", subcategoria: "Verdulería"
 - "audio de 11000" -> tipoOperacion: "gasto", monto: 11000
 - "agregue 50000 al fondo para Mendoza" -> tipoOperacion: "meta", metaNombre: "Mendoza", monto: 50000, concepto: "Aporte Fondo Mendoza", categoria: "Ahorro", subcategoria: "Metas & Fondos"
 - "sumé 20000 a la meta vacaciones" -> tipoOperacion: "meta", metaNombre: "Vacaciones", monto: 20000, concepto: "Aporte Meta Vacaciones", categoria: "Ahorro", subcategoria: "Metas & Fondos"
@@ -2164,17 +2271,17 @@ REGLAS CRÍTICAS DE NÚMEROS Y MONTOS EN ARGENTINA:
 - Si menciona Metrogas, Edenor, Edesur, AySA, Naturgy, Camuzzi, usa ese nombre exacto como concepto (ej: "Metrogas", no solo "Gas").
 
 REGLAS ESTRICTAS DE CLASIFICACIÓN PARA ARGENTINA:
-- Si menciona delivery, helado, pizzeria, pizzería, pizza, empanadas, heladeria, heladería, sushi, rappi, pedidos ya, pedidosya -> Categoría: "Alimentación & Bebidas", Subcategoría: "Delivery (PedidosYa / Rappi)".
-- Si menciona Día, Dia, "en dia", "en día", "supermercado dia" o cualquier compra en dia -> Concepto: "Supermercado Día", Categoría: "Alimentación & Bebidas", Subcategoría: "Supermercado & Hipermercado" (NUNCA Servicios!).
-- Si menciona Coto, Carrefour, ChangoMás, Jumbo, Vea, Makro, Vital, Maxiconsumo, Disco o "el super" -> Categoría: "Alimentación & Bebidas", Subcategoría: "Supermercado & Hipermercado".
-- Si menciona carnicería, granja, verdulería, panadería, kiosco, almacén -> Categoría: "Alimentación & Bebidas" con su respectiva subcategoría.
-- Si menciona YPF, Shell, Axion, Puma, combustible, nafta, GNC, estación de servicio -> Categoría: "Transporte & Movilidad", Subcategoría: "Combustible (Nafta / GNC)".
-- Si menciona SUBE, colectivo, subte, tren -> Categoría: "Transporte & Movilidad", Subcategoría: "Carga Tarjeta SUBE (Colectivo, Tren, Subte)".
-- Si menciona Uber, Cabify, Taxi, Didi -> Categoría: "Transporte & Movilidad", Subcategoría: "Taxi / Uber / Cabify / Didi".
-- Si menciona Farmacity, farmacia, remedios, médico, prepaga -> Categoría: "Salud", Subcategoría: "Farmacia & Medicamentos".
-- Si menciona peluquería, barbería, corte de pelo, estética, gimnasio, spa -> Categoría: "Cuidado Personal".
-- Si menciona alquiler -> Categoría: "Alquiler", Subcategoría: "Alquiler Mensual".
-- Si menciona expensas -> Categoría: "Expensas", Subcategoría: "Expensas Ordinarias".
+- Si menciona delivery, helado, pizzeria, pizzería, pizza, empanadas, heladeria, heladería, sushi, rappi, pedidos ya, pedidosya -> Categoría: "Alimentación", Subcategoría: "Delivery".
+- Si menciona Día, Dia, "en dia", "en día", "supermercado dia" o cualquier compra en dia -> Concepto: "Supermercado Día", Categoría: "Alimentación", Subcategoría: "Supermercado" (NUNCA Servicios!).
+- Si menciona Coto, Carrefour, ChangoMás, Jumbo, Vea, Makro, Vital, Maxiconsumo, Disco o "el super" -> Categoría: "Alimentación", Subcategoría: "Supermercado".
+- Si menciona carnicería, granja, verdulería, panadería, kiosco, almacén -> Categoría: "Alimentación" con su respectiva subcategoría ("Carnicería", "Verdulería" o "Kiosco y Panadería").
+- Si menciona YPF, Shell, Axion, Puma, combustible, nafta, GNC, estación de servicio -> Categoría: "Transporte", Subcategoría: "Combustible".
+- Si menciona SUBE, colectivo, subte, tren -> Categoría: "Transporte", Subcategoría: "SUBE".
+- Si menciona Uber, Cabify, Taxi, Didi -> Categoría: "Transporte", Subcategoría: "Uber / Taxi".
+- Si menciona Farmacity, farmacia, remedios, médico, prepaga -> Categoría: "Salud y Bienestar", Subcategoría: "Farmacia" (o "Médicos"/"Prepaga").
+- Si menciona peluquería, barbería, corte de pelo, estética, gimnasio, spa -> Categoría: "Salud y Bienestar", Subcategoría: "Peluquería y Estética" (o "Gimnasio").
+- Si menciona alquiler -> Categoría: "Vivienda", Subcategoría: "Alquiler".
+- Si menciona expensas -> Categoría: "Vivienda", Subcategoría: "Expensas".
 - Si menciona luz, Edenor, Edesur, gas, Metrogas, Naturgy, Camuzzi, agua, AySA, internet, Fibertel, Personal, Claro, Movistar, celular -> Categoría: "Servicios".
 - Si menciona fondo para, al fondo, a la meta, aporte a meta, ahorro para, para mendoza, fondo mendoza -> tipoOperacion: "meta", categoria: "Ahorro", subcategoria: "Metas & Fondos".
 - Si menciona sueldo, cobré, me pagaron, honorarios, aguinaldo (sin verbos de gasto como "gasté", "pagué", "compré", "me cobró", "me cobraron") -> tipoOperacion: "ingreso", categoria: "Ingresos". Si dice "me cobró" o "me cobraron", es un egreso/gasto (tipoOperacion: "gasto").
@@ -2326,7 +2433,7 @@ Usuarios de la cuenta: ${JSON.stringify(userNames || ["Yo", "Mi Pareja"])}.`;
     } else if (isIngresoDetected) {
       parsedData.tipoOperacion = 'ingreso';
       parsedData.categoria = 'Ingresos';
-      if (!parsedData.subcategoria || parsedData.subcategoria === 'Supermercado & Hipermercado') {
+      if (!parsedData.subcategoria || parsedData.subcategoria === 'Supermercado & Hipermercado' || parsedData.subcategoria === 'Supermercado') {
         parsedData.subcategoria = combinedContext.includes('honorarios') ? 'Honorarios' : (combinedContext.includes('venta') ? 'Ventas' : 'Sueldo');
       }
       if (!parsedData.concepto || parsedData.concepto === 'Gasto por voz') {
@@ -2347,10 +2454,10 @@ Usuarios de la cuenta: ${JSON.stringify(userNames || ["Yo", "Mi Pareja"])}.`;
 
       if (isDiaExpense) {
         parsedData.concepto = "Supermercado Día";
-        parsedData.categoria = "Alimentación & Bebidas";
-        let superSub = "Supermercado & Hipermercado";
-        if (categoryMap && categoryMap["Alimentación & Bebidas"]) {
-          const found = categoryMap["Alimentación & Bebidas"].find((s: string) => s.toLowerCase().includes("supermercado"));
+        parsedData.categoria = "Alimentación";
+        let superSub = "Supermercado";
+        if (categoryMap && categoryMap["Alimentación"]) {
+          const found = categoryMap["Alimentación"].find((s: string) => s.toLowerCase().includes("supermercado"));
           if (found) superSub = found;
         }
         parsedData.subcategoria = superSub;
@@ -2421,8 +2528,8 @@ Usuarios de la cuenta: ${JSON.stringify(userNames || ["Yo", "Mi Pareja"])}.`;
 
     let tipoOperacion: 'gasto' | 'ingreso' | 'meta' = 'gasto';
     let metaNombre: string | undefined = undefined;
-    let categoria = "Alimentación & Bebidas";
-    let subcategoria = "Supermercado & Hipermercado";
+    let categoria = "Alimentación";
+    let subcategoria = "Supermercado";
     let concepto = "Gasto por voz";
     let hasExplicitCat = false;
 
@@ -2505,10 +2612,10 @@ Usuarios de la cuenta: ${JSON.stringify(userNames || ["Yo", "Mi Pareja"])}.`;
       lower.includes("supermercado") ||
       lower.includes("super")
     )) {
-      categoria = "Alimentación & Bebidas";
-      let superSub = "Supermercado & Hipermercado";
-      if (fallbackCategoryMap && fallbackCategoryMap["Alimentación & Bebidas"]) {
-        const found = fallbackCategoryMap["Alimentación & Bebidas"].find((s: string) => s.toLowerCase().includes("supermercado"));
+      categoria = "Alimentación";
+      let superSub = "Supermercado";
+      if (fallbackCategoryMap && fallbackCategoryMap["Alimentación"]) {
+        const found = fallbackCategoryMap["Alimentación"].find((s: string) => s.toLowerCase().includes("supermercado"));
         if (found) superSub = found;
       }
       subcategoria = superSub;
@@ -2519,33 +2626,33 @@ Usuarios de la cuenta: ${JSON.stringify(userNames || ["Yo", "Mi Pareja"])}.`;
       else if (lower.includes("jumbo")) concepto = "Jumbo";
       else concepto = "Supermercado";
     } else if (tipoOperacion === 'gasto' && (lower.includes("ypf") || lower.includes("shell") || lower.includes("axion") || lower.includes("nafta") || lower.includes("combustible"))) {
-      categoria = "Transporte & Movilidad";
-      subcategoria = "Combustible (Nafta / GNC)";
+      categoria = "Transporte";
+      subcategoria = "Combustible";
       hasExplicitCat = true;
       concepto = lower.includes("ypf") ? "YPF" : lower.includes("shell") ? "Shell" : "Combustible";
     } else if (tipoOperacion === 'gasto' && (lower.includes("farmacity") || lower.includes("farmacia") || lower.includes("remedio") || lower.includes("medicamento"))) {
-      categoria = "Salud";
-      subcategoria = "Farmacia & Medicamentos";
+      categoria = "Salud y Bienestar";
+      subcategoria = "Farmacia";
       hasExplicitCat = true;
       concepto = lower.includes("farmacity") ? "Farmacity" : "Farmacia";
     } else if (tipoOperacion === 'gasto' && (lower.includes("peluqueria") || lower.includes("peluquería") || lower.includes("barberia") || lower.includes("barbería") || lower.includes("gimnasio") || lower.includes("estetica") || lower.includes("estética"))) {
-      categoria = "Cuidado Personal";
-      subcategoria = "Peluquería, Barbería & Estética";
+      categoria = "Salud y Bienestar";
+      subcategoria = lower.includes("gimnasio") ? "Gimnasio" : "Peluquería y Estética";
       hasExplicitCat = true;
       concepto = lower.includes("gimnasio") ? "Gimnasio" : "Peluquería";
     } else if (tipoOperacion === 'gasto' && (lower.includes("verduleria") || lower.includes("verdulería") || lower.includes("fruteria") || lower.includes("verdura"))) {
-      categoria = "Alimentación & Bebidas";
-      subcategoria = "Verdulería & Frutería";
+      categoria = "Alimentación";
+      subcategoria = "Verdulería";
       hasExplicitCat = true;
       concepto = "Verdulería";
     } else if (tipoOperacion === 'gasto' && (lower.includes("carniceria") || lower.includes("carnicería") || lower.includes("granja") || lower.includes("carne"))) {
-      categoria = "Alimentación & Bebidas";
-      subcategoria = "Carnicería & Granja";
+      categoria = "Alimentación";
+      subcategoria = "Carnicería";
       hasExplicitCat = true;
       concepto = "Carnicería";
     } else if (tipoOperacion === 'gasto' && (lower.includes("kiosco") || lower.includes("quiosco") || lower.includes("almacen") || lower.includes("almacén"))) {
-      categoria = "Alimentación & Bebidas";
-      subcategoria = "Kiosco & Almacén de barrio";
+      categoria = "Alimentación";
+      subcategoria = "Kiosco y Panadería";
       hasExplicitCat = true;
       concepto = lower.includes("almacen") || lower.includes("almacén") ? "Almacén" : "Kiosco";
     } else if (tipoOperacion === 'gasto' && (
@@ -2563,8 +2670,8 @@ Usuarios de la cuenta: ${JSON.stringify(userNames || ["Yo", "Mi Pareja"])}.`;
       lower.includes("empanadas") ||
       lower.includes("sushi")
     )) {
-      categoria = "Alimentación & Bebidas";
-      subcategoria = "Delivery (PedidosYa / Rappi)";
+      categoria = "Alimentación";
+      subcategoria = "Delivery";
       hasExplicitCat = true;
       if (lower.includes("rappi")) concepto = "Rappi";
       else if (lower.includes("pedidosya") || lower.includes("pedidos ya")) concepto = "PedidosYa";
@@ -2576,43 +2683,43 @@ Usuarios de la cuenta: ${JSON.stringify(userNames || ["Yo", "Mi Pareja"])}.`;
       else if (lower.includes("sushi")) concepto = "Sushi";
       else concepto = "Delivery";
     } else if (tipoOperacion === 'gasto' && (lower.includes("restaurante") || lower.includes("resto") || lower.includes("bar") || lower.includes("cafeteria") || lower.includes("café"))) {
-      categoria = "Alimentación & Bebidas";
-      subcategoria = "Restaurantes, Bares & Cafeterías";
+      categoria = "Alimentación";
+      subcategoria = "Salidas y Café";
       hasExplicitCat = true;
       concepto = "Restaurante";
     } else if (tipoOperacion === 'gasto' && lower.includes("alquiler")) {
-      categoria = "Alquiler";
-      subcategoria = "Alquiler Mensual";
+      categoria = "Vivienda";
+      subcategoria = "Alquiler";
       hasExplicitCat = true;
       concepto = "Alquiler";
     } else if (tipoOperacion === 'gasto' && (lower.includes("expensa") || lower.includes("expensas"))) {
-      categoria = "Expensas";
-      subcategoria = "Expensas Ordinarias";
+      categoria = "Vivienda";
+      subcategoria = "Expensas";
       hasExplicitCat = true;
       concepto = "Expensas";
     } else if (tipoOperacion === 'gasto' && (lower.includes("edenor") || lower.includes("edesur") || lower.includes("luz") || lower.includes("electricidad"))) {
       categoria = "Servicios";
-      subcategoria = "Luz / Electricidad (Edenor, Edesur, Provincial)";
+      subcategoria = "Luz";
       hasExplicitCat = true;
       concepto = "Luz";
     } else if (tipoOperacion === 'gasto' && (lower.includes("gas") || lower.includes("metrogas") || lower.includes("naturgy"))) {
       categoria = "Servicios";
-      subcategoria = "Gas Natural / Garrafa (Metrogas, Naturgy)";
+      subcategoria = "Gas";
       hasExplicitCat = true;
       concepto = "Gas";
     } else if (tipoOperacion === 'gasto' && (lower.includes("celular") || lower.includes("telefonia") || lower.includes("telefonía"))) {
       categoria = "Servicios";
-      subcategoria = "Telefonía Celular & Planes Móviles (Personal, Claro, Movistar)";
+      subcategoria = "Celular";
       hasExplicitCat = true;
       concepto = "Celular";
     } else if (tipoOperacion === 'gasto' && (lower.includes("internet") || lower.includes("wifi") || lower.includes("fibertel"))) {
       categoria = "Servicios";
-      subcategoria = "Internet Fibra Óptica & Wi-Fi";
+      subcategoria = "Internet";
       hasExplicitCat = true;
       concepto = "Internet";
     } else if (tipoOperacion === 'gasto' && (lower.includes("sube") || lower.includes("colectivo") || lower.includes("subte"))) {
-      categoria = "Transporte & Movilidad";
-      subcategoria = "Carga Tarjeta SUBE (Colectivo, Tren, Subte)";
+      categoria = "Transporte";
+      subcategoria = "SUBE";
       hasExplicitCat = true;
       concepto = "Carga SUBE";
     }

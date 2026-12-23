@@ -229,6 +229,7 @@ import {
   migrateTransactionsCategories,
   computeEffectiveCategoryBudgets,
   resolveCanonicalCategory,
+  resolveCanonicalSubcategory,
   sanitizeBudgetCategories,
 } from './data/initialData';
 import { 
@@ -775,52 +776,7 @@ export default function App() {
     }
 
     if (saved.length > 0) {
-      try {
-        const parsed: Transaction[] = saved;
-        return parsed.map(tx => {
-          if (tx.categoria === 'Salud & Cuidado Personal') {
-            const sub = ((tx.subcategoria || '') + ' ' + (tx.descripcion || '') + ' ' + (tx.concepto || '')).toLowerCase();
-            if (
-              sub.includes('peluquer') ||
-              sub.includes('barber') ||
-              sub.includes('estétic') ||
-              sub.includes('estetic') ||
-              sub.includes('gimnasio') ||
-              sub.includes('club') ||
-              sub.includes('pádel') ||
-              sub.includes('padel') ||
-              sub.includes('deport') ||
-              sub.includes('cosmétic') ||
-              sub.includes('facial') ||
-              sub.includes('spa') ||
-              sub.includes('uñas')
-            ) {
-              return { ...tx, categoria: 'Cuidado Personal' };
-            }
-            return { ...tx, categoria: 'Salud' };
-          }
-          if (tx.subcategoria === 'Gimnasio, Club, Pádel & Deportes' && tx.categoria.toLowerCase().includes('entretenimiento')) {
-            return { ...tx, categoria: 'Cuidado Personal' };
-          }
-          if (
-            tx.categoria === 'Entretenimiento, Ocio & Suscripciones' ||
-            tx.categoria === 'Entretenimiento & Ocio' ||
-            tx.categoria === 'Entretenimiento, Ocio & Salidas'
-          ) {
-            return { ...tx, categoria: 'Entretenimiento' };
-          }
-          if (
-            tx.categoria === 'Suscripciones y Plataformas' ||
-            tx.categoria === 'Suscripciones'
-          ) {
-            return { ...tx, categoria: 'Suscripciones & Plataformas' };
-          }
-          if (tx.categoria === 'Tecnología, Electro & Bazar') {
-            return { ...tx, categoria: 'Tecnología, Electrónica & Bazar' };
-          }
-          return tx;
-        });
-      } catch {}
+      return migrateTransactionsCategories(saved).transactions;
     }
     return saved;
   });
@@ -2522,8 +2478,18 @@ export default function App() {
         resolveCanonicalCategory(tx.categoria, categoryMap) !== resolveCanonicalCategory(filters.categoria, categoryMap)
       ) return false;
 
-      // 4. Subcategory
-      if (filters.subcategoria !== 'ALL' && tx.subcategoria !== filters.subcategoria) return false;
+      // 4. Subcategory (canonical so legacy aliases match unified subcategory)
+      if (filters.subcategoria !== 'ALL') {
+        const txCat = resolveCanonicalCategory(tx.categoria, categoryMap);
+        const txSub = resolveCanonicalSubcategory(
+          tx.subcategoria || '',
+          txCat,
+          categoryMap,
+          `${tx.concepto || ''} ${tx.descripcion || ''}`
+        );
+        const targetSub = resolveCanonicalSubcategory(filters.subcategoria, filters.categoria !== 'ALL' ? filters.categoria : txCat, categoryMap);
+        if (txSub !== targetSub) return false;
+      }
 
       // 5. Solo Cuotas filter
       if (filters.soloCuotas === 'solo_cuotas') {

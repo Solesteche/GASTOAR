@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { CoupleProfile, Transaction, CategoryMap, CategoryColors } from '../types';
 import { calculateCoupleBalances, formatCurrency, formatDateEs } from '../utils/formatters';
-import { resolveCanonicalCategory, sortCategoryNames } from '../data/initialData';
+import { resolveCanonicalCategory, resolveCanonicalSubcategory, sortCategoryNames } from '../data/initialData';
 
 interface CoupleBalanceSectionProps {
   transactions: Transaction[];
@@ -157,8 +157,20 @@ export const CoupleBalanceSection: React.FC<CoupleBalanceSectionProps> = ({
       ) {
         return false;
       }
-      if (subcategoryFilter !== 'ALL' && (t.subcategoria || '').trim() !== subcategoryFilter) {
-        return false;
+      if (subcategoryFilter !== 'ALL') {
+        const txCat = resolveCanonicalCategory(t.categoria || 'Otros', categoryMap);
+        const txSub = resolveCanonicalSubcategory(
+          t.subcategoria || '',
+          txCat,
+          categoryMap,
+          `${t.concepto || ''} ${t.descripcion || ''}`
+        );
+        const targetSub = resolveCanonicalSubcategory(
+          subcategoryFilter,
+          categoryFilter !== 'ALL' ? categoryFilter : txCat,
+          categoryMap
+        );
+        if (txSub !== targetSub) return false;
       }
       return true;
     }).sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime());
@@ -178,10 +190,16 @@ export const CoupleBalanceSection: React.FC<CoupleBalanceSectionProps> = ({
       ? resolveCanonicalCategory(categoryFilter, categoryMap)
       : null;
     coupleTransactions.forEach(t => {
-      if (targetCat && resolveCanonicalCategory(t.categoria || 'Otros', categoryMap) !== targetCat) {
+      const txCat = resolveCanonicalCategory(t.categoria || 'Otros', categoryMap);
+      if (targetCat && txCat !== targetCat) {
         return;
       }
-      const sub = (t.subcategoria || '').trim();
+      const sub = resolveCanonicalSubcategory(
+        t.subcategoria || '',
+        txCat,
+        categoryMap,
+        `${t.concepto || ''} ${t.descripcion || ''}`
+      );
       if (sub) set.add(sub);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }));

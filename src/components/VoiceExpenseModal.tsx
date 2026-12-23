@@ -313,8 +313,8 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
           const opType = geminiData.tipoOperacion || localResult.tipoOperacion || 'gasto';
 
           if (isDiaMention) {
-            cat = categoryMap['Alimentación & Bebidas'] ? 'Alimentación & Bebidas' : (Object.keys(categoryMap)[0] || 'Alimentación & Bebidas');
-            const foundSub = categoryMap[cat]?.find(s => s.toLowerCase().includes('supermercado')) || categoryMap[cat]?.[0] || 'Supermercado & Hipermercado';
+            cat = categoryMap['Alimentación'] ? 'Alimentación' : (Object.keys(categoryMap)[0] || 'Alimentación');
+            const foundSub = categoryMap[cat]?.find(s => s.toLowerCase().includes('supermercado')) || categoryMap[cat]?.[0] || 'Supermercado';
             sub = foundSub;
           }
 
@@ -334,8 +334,8 @@ export const VoiceExpenseModal: React.FC<VoiceExpenseModalProps> = ({
             combinedLower.includes('sushi');
 
           if (isDeliveryMention && opType === 'gasto') {
-            cat = categoryMap['Alimentación & Bebidas'] ? 'Alimentación & Bebidas' : (Object.keys(categoryMap)[0] || 'Alimentación & Bebidas');
-            const foundDelivery = categoryMap[cat]?.find(s => s.toLowerCase().includes('delivery')) || 'Delivery (PedidosYa / Rappi)';
+            cat = categoryMap['Alimentación'] ? 'Alimentación' : (Object.keys(categoryMap)[0] || 'Alimentación');
+            const foundDelivery = categoryMap[cat]?.find(s => s.toLowerCase().includes('delivery')) || 'Delivery';
             sub = foundDelivery;
           }
 

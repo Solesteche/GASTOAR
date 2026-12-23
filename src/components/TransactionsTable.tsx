@@ -53,7 +53,7 @@ import {
   Transaction 
 } from '../types';
 import { formatCurrency, formatDateEs } from '../utils/formatters';
-import { resolveCanonicalCategory, sortCategoryNames } from '../data/initialData';
+import { resolveCanonicalCategory, resolveCanonicalSubcategory, sortCategoryNames } from '../data/initialData';
 
 interface TransactionsTableProps {
   transactions?: Transaction[];
@@ -481,19 +481,29 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
       : null;
     (effectiveTransactions || []).forEach(t => {
       if (!t || t.tipoTransaccion === 'ingreso') return;
-      const sub = (t.subcategoria || '').trim();
-      if (!sub) return;
-      if (targetCat && resolveCanonicalCategory(t.categoria || 'Otros', categoryMap) !== targetCat) {
+      const txCat = resolveCanonicalCategory(t.categoria || 'Otros', categoryMap);
+      if (targetCat && txCat !== targetCat) {
         return;
       }
+      const sub = resolveCanonicalSubcategory(
+        t.subcategoria || '',
+        txCat,
+        categoryMap,
+        `${t.concepto || ''} ${t.descripcion || ''}`
+      );
+      if (!sub) return;
       totals[sub] = (totals[sub] || 0) + Math.abs(t.monto || 0);
     });
     return totals;
   }, [effectiveTransactions, isCategoryFiltered, activeFilters.categoria, categoryMap]);
 
   const subcategoryOptions = useMemo(() => {
+    const activeCanonicalSub = isSubcategoryFiltered
+      ? resolveCanonicalSubcategory(activeFilters.subcategoria, activeFilters.categoria !== 'ALL' ? activeFilters.categoria : undefined, categoryMap)
+      : 'ALL';
+
     const withSpending = Object.entries(subcategoryTotals)
-      .filter(([subName, amount]) => Number(amount) > 0 || activeFilters.subcategoria === subName)
+      .filter(([subName, amount]) => Number(amount) > 0 || activeCanonicalSub === subName)
       .sort((a, b) => Number(b[1]) - Number(a[1]))
       .map(([subName]) => subName);
 
@@ -501,13 +511,18 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
     if (isCategoryFiltered) {
       const targetCat = resolveCanonicalCategory(activeFilters.categoria, categoryMap);
       (categoryMap[targetCat] || []).forEach(s => {
-        if (s && s.trim()) catalogSubs.add(s.trim());
+        if (typeof s === 'string' && s.trim()) {
+          catalogSubs.add(resolveCanonicalSubcategory(s, targetCat, categoryMap));
+        }
       });
     } else {
-      Object.values(categoryMap).forEach(list => {
+      Object.entries(categoryMap).forEach(([catKey, list]) => {
         if (!Array.isArray(list)) return;
+        const canonCat = resolveCanonicalCategory(catKey, categoryMap);
         list.forEach(s => {
-          if (typeof s === 'string' && s.trim()) catalogSubs.add(s.trim());
+          if (typeof s === 'string' && s.trim()) {
+            catalogSubs.add(resolveCanonicalSubcategory(s, canonCat, categoryMap));
+          }
         });
       });
     }
@@ -517,7 +532,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
       .sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }));
 
     return { withSpending, withoutSpending };
-  }, [subcategoryTotals, isCategoryFiltered, activeFilters.categoria, activeFilters.subcategoria, categoryMap]);
+  }, [subcategoryTotals, isCategoryFiltered, isSubcategoryFiltered, activeFilters.categoria, activeFilters.subcategoria, categoryMap]);
 
   // Sort transactions
   const sortedTransactions = useMemo(() => {
